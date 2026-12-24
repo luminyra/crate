@@ -1,0 +1,521 @@
+//go:build integration
+
+// Package e2e runs crate against PostgreSQL, an embedded NATS server and an S3
+// storage: users and machines call it over HTTP with ward's tokens and send
+// their files straight to the storage, backends use the SDK, ward tells of
+// deletions, and the app's webhook is the SDK's receiver.
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/luminyra/cask/casktest"
+	"github.com/luminyra/crate/event"
+	"github.com/luminyra/crate/internal/adapter/storage/s3test"
+	"github.com/luminyra/crate/internal/crate"
+	cratesdk "github.com/luminyra/crate/sdk"
+	"github.com/luminyra/hail"
+	"github.com/luminyra/seal"
+	"github.com/luminyra/silo"
+	"github.com/nats-io/nats-server/v2/server"
+	natsgo "github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+)
+
+const (
+	issuer  = "https://ward.test"
+	shopKey = "crate_sk_SHOPSHOPSHOPSHOPSHOPSHOPSH"
+	blogKey = "crate_sk_BLOGBLOGBLOGBLOGBLOGBLOGBL"
+	mib     = 1 << 20
+)
+
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// startNATS runs a NATS server with JetStream for the test.
+func startNATS(t testing.TB) string {
+	t.Helper()
+	s, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Start()
+	if !s.ReadyForConnections(10 * time.Second) {
+		t.Fatal("NATS did not start")
+	}
+	t.Cleanup(func() { s.Shutdown(); s.WaitForShutdown() })
+	return s.ClientURL()
+}
+
+// bucket returns the storage of the test: the S3 server that
+// CRATE_TEST_S3_ENDPOINT, _BUCKET, _ACCESS_KEY_ID and _SECRET_ACCESS_KEY name,
+// such as a SeaweedFS, or else one in this process.
+func bucket(t testing.TB) silo.Config {
+	t.Helper()
+	if endpoint := os.Getenv("CRATE_TEST_S3_ENDPOINT"); endpoint != "" {
+		return silo.Config{
+			Endpoint: endpoint, Region: silo.DefaultRegion, Bucket: os.Getenv("CRATE_TEST_S3_BUCKET"),
+			AccessKeyID: os.Getenv("CRATE_TEST_S3_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("CRATE_TEST_S3_SECRET_ACCESS_KEY"), PathStyle: true,
+		}
+	}
+	return s3test.New(t).Config()
+}
+
+// receiver is the shop's webhook endpoint, built on the SDK.
+type receiver struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (r *receiver) add(s string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, s)
+	return nil
+}
+
+func (r *receiver) wait(t testing.TB, want string) {
+	t.Helper()
+	eventually(t, "webhook event "+want, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return slices.Contains(r.events, want)
+	})
+}
+
+// env is a running crate with its dependencies.
+type env struct {
+	t          testing.TB
+	signer     *seal.Signer
+	hook       *receiver
+	s3         *silo.Client
+	s3Secret   string
+	addrs      map[string]net.Addr
+	shop, blog *cratesdk.Client
+	database   string // the URL of the test's own
+	js         jetstream.JetStream
+	nc         *natsgo.Conn
+	log        *logBuffer
+	config     string // the path of the configuration
+	wardHook   hail.Secret
+}
+
+// start runs crate for the apps shop and blog, whose users ward keeps in one
+// pool.
+func start(t testing.TB) *env {
+	t.Helper()
+	natsURL, s3 := startNATS(t), bucket(t)
+	signingKey, err := seal.GenerateKey("EdDSA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring, err := seal.NewKeyRing(signingKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := seal.NewSigner(seal.SignerConfig{Issuer: issuer, Keys: ring, Type: "at+jwt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks := httptest.NewServer(ring.Handler(time.Minute))
+	t.Cleanup(jwks.Close)
+
+	e := &env{t: t, signer: signer, hook: &receiver{}, log: &logBuffer{}, wardHook: hail.NewSecret(), s3Secret: s3.SecretAccessKey}
+	if e.s3, err = silo.New(s3); err != nil {
+		t.Fatal(err)
+	}
+	hookSecret := hail.NewSecret()
+	handler, err := cratesdk.Webhook{
+		Secrets: []string{hookSecret.Encode()},
+		FileCompleted: func(_ context.Context, m event.Message[event.FileCompletedData]) error {
+			return e.hook.add("completed " + m.Data.AppID + " " + m.Data.Key)
+		},
+		FileDeleted: func(_ context.Context, m event.Message[event.FileDeletedData]) error {
+			return e.hook.add("deleted " + m.Data.AppID + " " + m.Data.Key + " " + string(m.Data.Reason))
+		},
+	}.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := httptest.NewServer(handler)
+	t.Cleanup(hooks.Close)
+
+	variants, imgproxy := "", ""
+	if u := os.Getenv("CRATE_TEST_IMGPROXY_URL"); u != "" {
+		variants = `variants = { thumb = { resize = "fill", width = 20, height = 20, format = "webp" }, small = { resize = "fit", width = 30, format = "png" } }`
+		imgproxy = fmt.Sprintf("[imgproxy]\nurl = %q\nkey = %q\nsalt = %q\n", u, os.Getenv("CRATE_TEST_IMGPROXY_KEY"), os.Getenv("CRATE_TEST_IMGPROXY_SALT"))
+	}
+	e.database = casktest.URL(t, "CRATE_TEST_DATABASE_URL")
+	config := fmt.Sprintf(`
+[[apps]]
+id = "shop"
+keys = ["%[1]s"]
+limits = { daily_uploads = 20, daily_bytes = 104857600 }
+webhook = { enabled = true, url = "%[3]s", secrets = ["%[4]s"] }
+
+[[apps.purposes]]
+name = "avatar"
+uploaders = ["users", "machines"]
+downloads = "app"
+types = { "image/png" = 20971520 }
+%[13]s
+
+[[apps.purposes]]
+name = "contract"
+uploaders = ["users"]
+downloads = "backend"
+types = { "application/pdf" = 104857600 }
+on_uploader_deleted = "keep"
+
+[[apps]]
+id = "blog"
+keys = ["%[2]s"]
+limits = { daily_uploads = 20, daily_bytes = 104857600 }
+
+[[apps.purposes]]
+name = "avatar"
+uploaders = ["users"]
+downloads = "app"
+types = { "image/png" = 1048576 }
+
+[auth]
+issuer = "%[5]s"
+jwks_url = "%[6]s"
+
+[ward.events]
+enabled = true
+
+[ward.webhook]
+secrets = ["%[7]s"]
+
+[database]
+url = "%[8]s"
+
+[storage]
+endpoint = "%[9]s"
+region = "%[10]s"
+bucket = "%[11]s"
+access_key_id = "%[12]s"
+secret_access_key = "%[14]s"
+path_style = true
+
+[upload]
+single_up_to = 6291456
+part_size = 5242880
+
+[clean_up]
+interval = "100ms"
+
+[nats]
+url = "%[15]s"
+
+[events]
+enabled = true
+interval = "50ms"
+
+[webhooks]
+allow_private_networks = true
+
+[http]
+addr = "127.0.0.1:0"
+
+[grpc]
+addr = "127.0.0.1:0"
+
+[internal]
+addr = "127.0.0.1:0"
+
+[log]
+level = "debug"
+
+[lifecycle]
+shutdown_timeout = "10s"
+
+%[16]s`, shopKey, blogKey, hooks.URL, hookSecret.Encode(), issuer, jwks.URL, e.wardHook.Encode(), e.database,
+		s3.Endpoint, s3.Region, s3.Bucket, s3.AccessKeyID, variants, s3.SecretAccessKey, natsURL, imgproxy)
+	e.config = filepath.Join(t.TempDir(), "crate.toml")
+	if err := os.WriteFile(e.config, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.run()
+	if e.nc, err = natsgo.Connect(natsURL); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.nc.Close)
+	if e.js, err = jetstream.New(e.nc); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// run starts crate with the configuration of e until the test ends.
+func (e *env) run() {
+	t := e.t
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	started, done := make(chan map[string]net.Addr, 1), make(chan error, 1)
+	go func() {
+		done <- crate.Run(ctx, []string{"-config", e.config}, crate.Options{
+			Version: "test", Log: e.log, Lookup: func(string) (string, bool) { return "", false }, Started: func(a map[string]net.Addr) { started <- a },
+		})
+	}()
+	select {
+	case e.addrs = <-started:
+	case err := <-done:
+		cancel()
+		t.Fatalf("crate did not start: %v\n%s", err, e.log)
+	case <-time.After(30 * time.Second):
+		cancel()
+		t.Fatalf("crate did not start in time\n%s", e.log)
+	}
+	t.Cleanup(func() {
+		http.DefaultClient.CloseIdleConnections()
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("crate stopped with %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Error("crate did not stop")
+		}
+		if t.Failed() {
+			t.Log(e.log)
+		}
+	})
+	for key, client := range map[string]**cratesdk.Client{shopKey: &e.shop, blogKey: &e.blog} {
+		c, err := cratesdk.Dial(cratesdk.ClientConfig{Address: e.addrs["grpc"].String(), Key: key, Insecure: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		*client = c
+	}
+}
+
+// token is an access token of a user or machine of app, as ward issues it.
+func (e *env) token(app, subject string) string {
+	e.t.Helper()
+	tok, err := e.signer.Sign(context.Background(), seal.Token{Subject: subject, Audience: []string{app}, TTL: time.Hour, Extra: map[string]any{"sid": "s-1"}})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return tok
+}
+
+// answer is what the HTTP API answered.
+type answer struct {
+	status int
+	body   []byte
+}
+
+// reason is that of an error.
+func (a answer) reason() string {
+	var e struct {
+		Reason  string `json:"reason"`
+		Details []struct {
+			Reason string `json:"reason"`
+			Domain string `json:"domain"`
+		} `json:"details"`
+	}
+	_ = json.Unmarshal(a.body, &e)
+	for _, d := range e.Details {
+		if d.Reason != "" {
+			return d.Reason
+		}
+	}
+	return e.Reason
+}
+
+// call makes an HTTP call of the API and decodes the answer into out.
+func (e *env) call(method, path, auth string, header http.Header, body, out any) answer {
+	e.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		reader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(e.t.Context(), method, "http://"+e.addrs["http"].String()+path, reader)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	maps.Copy(req.Header, header)
+	if auth != "" {
+		req.Header.Set("Authorization", "Bearer "+auth)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, _ := io.ReadAll(resp.Body)
+	if out != nil && resp.StatusCode < 300 {
+		if err := json.Unmarshal(data, out); err != nil {
+			e.t.Fatalf("%s %s: %v: %s", method, path, err, data)
+		}
+	}
+	return answer{resp.StatusCode, data}
+}
+
+// The JSON of the API, as a web or mobile client reads it.
+type (
+	fileJSON struct {
+		Key, Uploader, Purpose, Name, ContentType, Size, Sha256, Status, CreateTime, CompleteTime, ExpireTime string
+	}
+	uploadJSON struct {
+		File      fileJSON
+		PartCount int
+		PartSize  string
+		Parts     []partJSON
+	}
+	partJSON struct {
+		Number       int
+		Offset, Size json.Number
+		Method, URL  string
+		Headers      map[string]string
+	}
+	downloadsJSON struct {
+		Downloads []struct {
+			File        fileJSON
+			URL         string
+			ExpireTime  time.Time
+			VariantUrls map[string]string
+		}
+	}
+	listJSON struct {
+		Files         []fileJSON
+		NextPageToken string
+	}
+)
+
+// upload uploads data as a client does: create, send each part, complete.
+func (e *env) upload(token, purpose, contentType string, data []byte) fileJSON {
+	e.t.Helper()
+	var up uploadJSON
+	if a := e.call("POST", "/v1/files/uploads", token, nil, map[string]any{"purpose": purpose, "contentType": contentType, "size": len(data)}, &up); a.status != http.StatusOK {
+		e.t.Fatalf("create: %d %s", a.status, a.body)
+	}
+	for _, p := range up.Parts {
+		if code := e.send(p, data); code != http.StatusOK {
+			e.t.Fatalf("part %d: %d", p.Number, code)
+		}
+	}
+	var f fileJSON
+	if a := e.call("POST", "/v1/files/"+up.File.Key+":complete", token, nil, map[string]any{}, &f); a.status != http.StatusOK {
+		e.t.Fatalf("complete: %d %s", a.status, a.body)
+	}
+	return f
+}
+
+// send sends the bytes of data that p holds to the storage.
+func (e *env) send(p partJSON, data []byte) int {
+	e.t.Helper()
+	offset, err := p.Offset.Int64()
+	if err != nil && p.Offset != "" {
+		e.t.Fatal(err)
+	}
+	size, err := p.Size.Int64()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(e.t.Context(), p.Method, p.URL, bytes.NewReader(data[offset:offset+size]))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for k, v := range p.Headers {
+		if !strings.EqualFold(k, "Content-Length") { // a client sets it from the body
+			req.Header.Set(k, v)
+		}
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+// downloads asks for the addresses of keys.
+func (e *env) downloads(token string, keys []string, variants ...string) downloadsJSON {
+	e.t.Helper()
+	var out downloadsJSON
+	if a := e.call("POST", "/v1/files/downloads", token, nil, map[string]any{"keys": keys, "variants": variants}, &out); a.status != http.StatusOK {
+		e.t.Fatalf("downloads: %d %s", a.status, a.body)
+	}
+	return out
+}
+
+func fetch(t testing.TB, url string) (int, http.Header, []byte) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, resp.Header, body
+}
+
+// stored reports whether the storage holds a file of app.
+func (e *env) stored(app, key string) bool {
+	e.t.Helper()
+	_, err := e.s3.Head(context.Background(), app+"/"+key)
+	if err != nil && !errors.Is(err, silo.ErrNotFound) {
+		e.t.Fatal(err)
+	}
+	return err == nil
+}
+
+func eventually(t testing.TB, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out: %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

@@ -1,0 +1,346 @@
+# crate
+
+crate is the file service of the Luminyra platform. An app's users and backends upload files straight to S3-compatible storage and download them from there, at addresses that crate signs, so no file ever passes through crate or your services. crate decides who may upload what, keeps what is known of each file, tells your backends of files that arrive and go, and cleans up after everything that was abandoned, deleted or has expired. It is named after the crate that goods are packed in.
+
+- **Direct.** Clients send files to the storage and fetch them from it: Amazon S3, Cloudflare R2, SeaweedFS, RustFS, MinIO or any other that speaks S3, through [silo](https://github.com/luminyra/silo). The address of an upload fixes the size, the type and, if given, the checksum, which the storage enforces.
+- **Purposes.** An app names what it takes files for, such as `avatar` or `document`: which types, how large, from whom, for how long, and who may read them. Files that can run script in a browser, such as SVG and HTML, are never taken.
+- **One flow for every size.** A small file goes with one request and a large one, up to 5 TiB, in parts. Clients do the same for both.
+- **Variants of pictures.** With an [imgproxy](https://imgproxy.net), a purpose names smaller versions of its images, and clients ask for them by name. They cannot choose a transformation of their own.
+- **Apps kept apart.** Everything belongs to one [ward](https://github.com/luminyra/ward) app: files, limits, keys and events. Apps that share a pool of users never see each other's files.
+- **Limits and usage.** Each user has a daily number of uploads and bytes, counted right when many arrive at once. Backends read how much a user, or the whole app, holds.
+- **Clean.** Uploads that were never completed go, with their parts, and so do files past their retention and those of users whom ward deleted, unless the purpose keeps them.
+- **Events.** `file.completed` and `file.deleted`, with the reason, go to NATS JetStream and, if the app asks, to its webhook. They are staged in the transaction of the change, so none is lost.
+
+## Contents
+
+- [Status](#status) · [Quick start](#quick-start) · [Uploading](#uploading) · [Downloading](#downloading) · [Who may download](#who-may-download) · [Purposes](#purposes) · [Variants](#variants)
+- [Deleting and cleaning up](#deleting-and-cleaning-up) · [Events](#events) · [Behind quay, with ward](#behind-quay-with-ward) · [The bucket](#the-bucket) · [API](#api) · [Go SDK](#go-sdk) · [Configuration](#configuration) · [Operating crate](#operating-crate) · [Limitations](#limitations) · [Development](#development)
+
+## Status
+
+Not released yet. The configuration, the API and the error codes may still change before 1.0.
+
+| Module | What it is |
+|---|---|
+| `github.com/luminyra/crate` | The service |
+| [`github.com/luminyra/crate/api`](api) | The protobuf API and its Go bindings |
+| [`github.com/luminyra/crate/event`](event) | The events crate sends, for services that decode them without the SDK or gRPC |
+| [`github.com/luminyra/crate/sdk`](sdk) | The Go client and event receivers for backends, package `crate` |
+
+## Quick start
+
+crate needs PostgreSQL, a bucket, a ward to sign users in, and NATS with JetStream for its events. `make dev` runs crate, PostgreSQL, NATS, [SeaweedFS](https://github.com/seaweedfs/seaweedfs) with a bucket, and imgproxy with Compose. The first time, it writes `deploy/crate.local.toml` from [deploy/crate.toml](deploy/crate.toml) with fresh secrets. Fill in the app first:
+
+```sh
+go run ./cmd/crate key           # Prints a crate_sk_ key
+make dev                         # Writes deploy/crate.local.toml and stops
+$EDITOR deploy/crate.local.toml  # The app's ID and the key
+make dev                         # crate on :8080 (HTTP), :9090 (gRPC) and :9100 (metrics, probes, ward's webhook)
+```
+
+Then upload a file for the app itself, with its key:
+
+```sh
+curl -s localhost:8080/v1/backend/files/uploads -H "Authorization: Bearer $CRATE_KEY" -H "Content-Type: application/json" \
+  -d "{\"purpose\": \"document\", \"contentType\": \"application/pdf\", \"size\": $(wc -c < report.pdf)}"
+# {"file":{"key":"backend/T2K…","status":"FILE_STATUS_PENDING",…},"partCount":1,"parts":[{"number":1,"method":"PUT","url":"http://localhost:8333/…","headers":{…}}]}
+curl -T report.pdf -H "Content-Type: application/pdf" "http://localhost:8333/…"
+curl -s -X POST localhost:8080/v1/backend/files/backend/T2K…:complete -H "Authorization: Bearer $CRATE_KEY"
+curl -s localhost:8080/v1/backend/files/downloads -H "Authorization: Bearer $CRATE_KEY" -H "Content-Type: application/json" -d '{"keys": ["backend/T2K…"]}'
+```
+
+## Uploading
+
+Three steps, the same for every client and every size:
+
+1. **`CreateUpload`** names the `purpose`, the `contentType` and the exact `size` in bytes, and optionally the file's `name` and its Base64 `sha256`. crate checks them against the purpose and the caller's daily limits, and returns the file's `key` and the addresses of its `parts`.
+2. **Send each part.** Make the request that the part describes, `method`, `url` and `headers`, with the `size` bytes from `offset` as its body. Any order will do, also several at once. A file up to `upload.single_up_to`, 64 MiB, has one part, which is the whole file.
+3. **`CompleteUpload`** with the key. crate looks at the storage, and the file is there for others from then on. Calling it again changes nothing.
+
+```js
+const { file, parts } = await api("POST", "/v1/files/uploads", { purpose: "avatar", contentType: blob.type, size: blob.size });
+for (const p of parts) {
+  const { "Content-Length": _, ...headers } = p.headers ?? {}; // the browser sets it
+  const at = Number(p.offset ?? 0);
+  await fetch(p.url, { method: p.method, headers, body: blob.slice(at, at + Number(p.size)) });
+}
+await api("POST", `/v1/files/${file.key}:complete`, {});
+```
+
+`CreateUpload` returns the addresses of the first 100 parts. When `partCount` is higher, or an address has expired after `upload.ttl`, 15 minutes, **`GetPartAddresses`** returns more, up to 100 at a time, as long as the upload may be completed: `upload.complete_within`, a day. A part that failed is simply sent again. Clients keep no ETags: crate asks the storage which parts it has, and answers `CRATE_NOT_UPLOADED` while one is missing or of another size.
+
+**Keys** are `<uploader>/<random>`, where the uploader is the ID of the ward user or machine, or `backend` for a file of the app itself. A service that receives a key, such as with a chat message or a profile, can so tell whose file it is without asking crate. The random part has 130 bits. Store the key, never an address.
+
+**Backends** upload for themselves or on behalf of a user or machine, whom they name in `uploader`, for any purpose. They have no daily limits. They may also open an upload and give the addresses to a browser, which sends the parts; the backend or the uploader then completes it.
+
+**Daily limits.** `apps[].limits` bound what each user and machine uploads in a day, which starts at midnight UTC. An upload counts when it is allowed, whether or not it is completed, and deleting a file gives nothing back.
+
+## Downloading
+
+`GetDownloadURLs` takes up to 100 keys and returns, for each file that is there and that the caller may read, its address and when it expires. Keys of other files are left out, without saying why.
+
+- An address works for at least `download.lifetime`, an hour. A file keeps the same address for `download.window`, another hour, so that browsers and CDNs can cache it.
+- The storage answers with the content type that crate recorded. Browsers show images, sounds and videos, and save everything else, under the file's `name` if it has one.
+- An address is all it takes to read the file. Do not log addresses.
+
+## Who may download
+
+**crate cannot know who may see a file.** Whether someone is in the chat that a picture was posted to, or works at the company that a contract belongs to, is your app's business. crate offers each purpose one of two rules, `downloads`:
+
+| `downloads` | Who gets the address |
+|---|---|
+| `"app"` | **Every signed-in user and machine of the app who holds the key.** The key cannot be guessed, so whoever your app shows it to can read the file, and whoever they pass it on to as well. Right for avatars and public posts. |
+| `"backend"` | **Only the app's backend**, with its `crate_sk_` key. It checks for itself who asks, and gives them the address. Right for documents, private messages and whatever someone may lose access to. |
+
+The uploader can always read their own files, whatever the rule, and the backend can read every file of its app. Nobody can read a file of another app. An address that was given out works until it expires, also for someone who has lost access meanwhile; shorten `download.lifetime` and `download.window` if that matters.
+
+A change of `downloads` applies to every file of the purpose, also those uploaded before. Files of a purpose that is no longer configured are treated as `"backend"`.
+
+## Purposes
+
+```toml
+[[apps.purposes]]
+name = "avatar"
+uploaders = ["users"]
+downloads = "app"
+types = { "image/jpeg" = 10485760, "image/png" = 10485760 }
+variants = { thumb = { resize = "fill", width = 200, height = 200, format = "webp" } }
+
+[[apps.purposes]]
+name = "contract"
+uploaders = ["backend"]
+downloads = "backend"
+types = { "application/pdf" = 104857600 }
+on_uploader_deleted = "keep"
+retention = "87600h"
+```
+
+| Setting | Meaning |
+|---|---|
+| `name` | What an upload names. crate knows nothing of what it means. |
+| `uploaders` | `users`, `machines` or both; `backend` alone for neither. The app's backend always may. |
+| `downloads` | `app` or `backend`: see [above](#who-may-download). |
+| `types` | The content types taken, with the largest size of each in bytes. |
+| `retention` | Optional: how long after its completion a file is deleted. It applies to files completed from then on; `expireTime` says when. |
+| `on_uploader_deleted` | What becomes of the files of a user or machine whom ward deleted: `delete`, the default, or `keep`, for what outlives an employee. |
+| `variants` | Optional: [smaller versions](#variants) of its images. |
+
+`crate check` refuses types whose files can run script in a browser, or that hold parts of any type: SVG and all other XML, HTML, JavaScript, `multipart/*` and `message/*`. crate does not look into files, so a file may not be what its type says. The storage serves it under the type that was announced, so a browser does not run it either way.
+
+## Variants
+
+With `[imgproxy]`, a purpose names variants of its images. `GetDownloadURLs` with `variants: ["thumb"]` then returns their addresses in `variantUrls`, next to that of the original and working as long. A variant that a file's purpose does not have, or of a file that is no image, is left out; a name that no purpose of the app has is an error.
+
+| Setting | Meaning |
+|---|---|
+| `resize` | `fill` covers `width` × `height` and cuts off the rest around the center. `fit` keeps the whole image within them, and one of them may be 0. Images are never enlarged. |
+| `width`, `height` | In pixels, up to 8192. |
+| `format` | `webp`, `avif`, `jpg` or `png`. |
+| `quality` | 1 to 100; left out, imgproxy's own. |
+
+Clients cannot choose anything else: each address is signed with imgproxy's key and salt, and names the file, the variant and when it expires. Variants never carry metadata, such as where a photo was taken; the original has whatever its uploader left in it.
+
+Run imgproxy with the same key and salt, access to the bucket, and to nothing else:
+
+```sh
+IMGPROXY_KEY=<hex of 32 random bytes>    # imgproxy.key
+IMGPROXY_SALT=<hex of 32 random bytes>   # imgproxy.salt
+IMGPROXY_USE_S3=true
+IMGPROXY_S3_ENDPOINT=http://storage:8333 # as storage.endpoint; none for Amazon S3
+IMGPROXY_S3_REGION=us-east-1
+IMGPROXY_ALLOWED_SOURCES=s3://files/     # the bucket, with the slash
+AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…   # may read the bucket
+```
+
+Its `IMGPROXY_SIGNATURE_SIZE` must stay at 32, the default. imgproxy makes a variant anew for each request, so put a CDN in front of it. Without `[imgproxy]` there are no variants, and `crate check` and crate itself refuse a purpose that names some.
+
+## Deleting and cleaning up
+
+`DeleteFile` deletes a file, completed or not: users and machines their own, and the backend any of the app. From then on nobody gets an address of it, and within `clean_up.interval`, 30 seconds, it is gone from the storage. Copies in the caches of browsers and CDNs last up to `download.lifetime`.
+
+crate deletes by itself, with the same job:
+
+- uploads not completed within `upload.complete_within`, with the parts that were sent;
+- files whose purpose has a `retention`, once it ends;
+- the files of users and machines whom ward deleted, except of purposes that `keep` them. Whoever was deleted uploads no more, even while their last token still works.
+
+A file is always deleted in the database first, and removed from the storage after that has committed. A `CompleteUpload` at the same moment either wins, and the file stays, or finds it gone. While an address of its upload might still work, crate remembers the file, and removes it once more at the end. When the storage is away, files wait and are tried again every five minutes. Replicas share the work.
+
+Files of a purpose that is no longer configured are kept when their uploader is deleted, with a warning in the log, since crate cannot know any more whether to keep them. Leave a purpose in the configuration with `uploaders = ["backend"]` to stop taking files for it.
+
+## Events
+
+| Type | When | Data |
+|---|---|---|
+| `file.completed` | An upload was completed | The file |
+| `file.deleted` | A completed file was deleted | The file, `deleteTime` and `reason`: `uploader`, `backend`, `expired` (its retention) or `uploader_deleted` |
+
+Nothing tells of an upload that was never completed. With `events.enabled`, crate publishes them to NATS JetStream on `crate.events.<app>.<type>` in the `CRATE_EVENTS` stream, which it creates. Each message has the headers `Crate-Event-Type`, `Crate-App-Id` and `Crate-Uploader` besides dove's `Dove-Id`, the event's ID, and `Dove-Key`, which keeps the events of a file in order. An app's `webhook` gets them signed as [Standard Webhooks](https://www.standardwebhooks.com), all or those in `webhook.events`, and tried again for `webhooks.lifetime`. An event may arrive twice, with the same ID. The types are in [`github.com/luminyra/crate/event`](event), and the [SDK](sdk) receives both ways.
+
+## Behind quay, with ward
+
+**In ward**, crate needs no client and no secret key. It reads ward's public keys, from `<auth.issuer>/.well-known/jwks.json` or `auth.jwks_url`; with `[discovery]`, `disc:///ward-http/.well-known/jwks.json` finds ward in Consul. List the ID of each ward app in `[[apps]]`. Then let crate hear of deleted users and machines, in one of two ways:
+
+- **NATS.** ward publishes to the `WARD_EVENTS` stream when its `nats.url` is set. Point it at crate's NATS and set `ward.events.enabled = true`. crate's replicas share two durable consumers of `ward.events.user.deleted` and `ward.events.machine.deleted`. An event whose handling fails is delivered again until it succeeds.
+- **Webhook.** Add a webhook to the app in ward for `user.deleted` and `machine.deleted`, at `http://<crate>:9100/hooks/ward` on the internal listener, and list its secret in `ward.webhook.secrets`, or in `ward.webhook.app_secrets` for one app. A change of these secrets takes effect without a restart.
+
+Without either, crate says so in the log at start, and the files of deleted users stay.
+
+**In quay**, route `FileService` and nothing else. [deploy/quay.toml](deploy/quay.toml) has the whole fragment; these are the routes:
+
+```toml
+[[routes]]
+name = "crate"
+match = { hosts = ["api.example.com"], prefix = "/v1/files" }
+cluster = "crate-http"
+timeout = "5m"
+plugins.auth.providers = ["ward"]
+
+[[routes]]
+name = "crate-grpc"
+match = { hosts = ["api.example.com"], prefix = "/crate.v1.FileService" }
+cluster = "crate-grpc"
+stream_timeout = "5m"
+plugins.auth.providers = ["ward"]
+```
+
+`BackendService` is under `/v1/backend` and `/crate.v1.BackendService`, which neither route matches: keep it inside your network. A route for all of `/v1` would expose it, though it answers nobody without a `crate_sk_` key.
+
+quay checks ward's token and passes the caller on in `Identity-*` headers that it signs. List quay's `auth.identity` secret in crate's `auth.gateway_secrets`; without it, crate checks the token that quay forwards. Files themselves do not go through quay: clients must reach `storage.endpoint`, or `storage.public_endpoint` when crate reaches the storage at another address than they do, and `imgproxy.url`.
+
+## The bucket
+
+- **Keep it private.** crate's addresses are what lets someone read a file. The file with the key `K` of the app `A` is the object `A/K`.
+- **The access key** needs to get, put and delete objects of this bucket alone, and to create, list the parts of and abort multipart uploads. On Amazon S3 these are `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListMultipartUploadParts` and `s3:AbortMultipartUpload`, and `s3:ListBucket`, without which a missing object is reported as a refusal.
+- **CORS**, for browsers. List every origin of your web apps:
+
+  ```json
+  [{"AllowedOrigins": ["https://app.example.com"], "AllowedMethods": ["GET", "PUT"],
+    "AllowedHeaders": ["content-type", "x-amz-checksum-sha256"], "MaxAgeSeconds": 3600}]
+  ```
+
+- **A lifecycle rule that aborts incomplete multipart uploads**, some days after `upload.complete_within`. crate aborts those that it knows, and this catches the rare one that the storage started while crate was stopped before it could note its name.
+
+On Cloudflare R2, the addresses work on the account's endpoint alone, not on a custom domain of the bucket.
+
+## API
+
+gRPC on `grpc.addr` and HTTP/JSON on `http.addr`, from [api/proto/crate/v1](api/proto/crate/v1):
+
+| `FileService`, for signed-in users and machines | HTTP |
+|---|---|
+| `CreateUpload` | `POST /v1/files/uploads` |
+| `GetPartAddresses` | `POST /v1/files/{key}:partAddresses` |
+| `CompleteUpload` | `POST /v1/files/{key}:complete` |
+| `GetDownloadURLs` | `POST /v1/files/downloads` |
+| `ListFiles`, the caller's own | `GET /v1/files?purpose=&page_size=&page_token=` |
+| `DeleteFile` | `DELETE /v1/files/{key}` |
+
+| `BackendService`, with a `crate_sk_` key | HTTP |
+|---|---|
+| `CreateUpload`, with an `uploader` | `POST /v1/backend/files/uploads` |
+| `GetPartAddresses`, `CompleteUpload` | `POST /v1/backend/files/{key}:partAddresses`, `:complete` |
+| `GetFile` | `GET /v1/backend/files/{key}` |
+| `ListFiles`, of one `uploader` or the app | `GET /v1/backend/files?uploader=&purpose=&page_size=&page_token=` |
+| `GetDownloadURLs` | `POST /v1/backend/files/downloads` |
+| `DeleteFile` | `DELETE /v1/backend/files/{key}` |
+| `GetUsage`, of one `uploader` or the app | `GET /v1/backend/usage?uploader=` |
+
+Neither service takes the other's callers. Lists have the last completed first, up to 200 to a page. Errors carry a `google.rpc.ErrorInfo` with the domain `crate.luminyra.dev` and a reason:
+
+| Reason | gRPC code | Meaning |
+|---|---|---|
+| `CRATE_INVALID_ARGUMENT` | `INVALID_ARGUMENT` | A field is malformed |
+| `CRATE_UNKNOWN_PURPOSE` | `INVALID_ARGUMENT` | The app has no such purpose |
+| `CRATE_TYPE_NOT_ALLOWED`, `CRATE_TOO_LARGE` | `INVALID_ARGUMENT` | The purpose does not take the file |
+| `CRATE_PURPOSE_FORBIDDEN` | `PERMISSION_DENIED` | The purpose takes no files from the caller |
+| `CRATE_NOT_YOURS` | `PERMISSION_DENIED` | The file is someone else's |
+| `CRATE_DAILY_LIMIT` | `RESOURCE_EXHAUSTED` | The caller's limit of the day is used up |
+| `CRATE_NOT_UPLOADED` | `FAILED_PRECONDITION` | The storage does not have the announced file, or all of its parts |
+| `CRATE_ALREADY_COMPLETED` | `FAILED_PRECONDITION` | There is nothing more to upload |
+| `CRATE_UPLOADER_DELETED` | `FAILED_PRECONDITION` | ward deleted the uploader |
+| `CRATE_NOT_FOUND` | `NOT_FOUND` | No such file in the caller's app |
+| `CRATE_STORAGE_UNAVAILABLE` | `UNAVAILABLE` | The storage does not answer; try again |
+| `CRATE_FORBIDDEN`, `CRATE_UNKNOWN_APP` | `PERMISSION_DENIED` | The credential is for the other service, or for no app of crate's |
+| `CRATE_UNAUTHENTICATED` | `UNAUTHENTICATED` | The key is not one of crate's |
+
+## Go SDK
+
+```go
+import crate "github.com/luminyra/crate/sdk"
+
+client, err := crate.Dial(crate.ClientConfig{Address: "crate.internal:9090", Key: os.Getenv("CRATE_KEY")})
+f, err := client.Upload(ctx, crate.Upload{
+	Uploader: userID, Purpose: "document", ContentType: "application/pdf", Name: "Q3 report.pdf",
+}, report) // an io.Reader; a large file goes in parts
+d, err := client.DownloadURL(ctx, f.GetKey())
+
+handler, err := crate.Webhook{Secrets: []string{secret}, Events: crate.Events{
+	FileDeleted: func(ctx context.Context, m event.Message[event.FileDeletedData]) error { … },
+}}.Handler()
+```
+
+See [sdk](sdk).
+
+## Configuration
+
+Every setting is in [deploy/crate.toml](deploy/crate.toml), and those outside `[[apps]]` can be set with a `CRATE_` variable, or with the file that a `CRATE_…_FILE` variable names; `crate -h` lists them. With `CRATE_CONSUL_KEY`, the configuration comes from Consul. `crate check -config crate.toml` validates it.
+
+| Section | What it sets |
+|---|---|
+| `apps` | Each app: its `id`, `name`, backend `keys`, `purposes`, `limits` (`daily_uploads`, `daily_bytes`, for each user and machine) and `webhook` (`enabled`, `url`, `secrets`, `events`) |
+| `auth` | ward's `issuer`, `jwks_url`, `jwks`, `leeway`, and quay's `gateway_secrets` |
+| `ward` | How crate hears of deleted users and machines: `events` or `webhook` |
+| `storage` | The bucket: `endpoint`, `public_endpoint`, `region`, `bucket`, `access_key_id`, `secret_access_key`, `path_style`, and the `timeout` of crate's own requests |
+| `upload` | `ttl` (`15m`) of an address, `single_up_to` (64 MiB), `part_size` (16 MiB) and `complete_within` (`24h`) |
+| `download` | `lifetime` (`1h`) and `window` (`1h`) |
+| `imgproxy` | `url`, `key` and `salt`; off without a `url` |
+| `clean_up` | `interval` (`30s`) and `batch` (`100`) |
+| `database`, `nats`, `events`, `webhooks` | Storage and events, as in [bell](https://github.com/luminyra/bell) |
+| `http`, `grpc`, `internal`, `log`, `telemetry`, `lifecycle` | Listeners, observability through [obs](https://github.com/luminyra/obs), and shutdown |
+| `discovery` | Registers crate's gRPC `address` in Consul as `crate` while it is ready, and finds ward for `auth.jwks_url`, through [disc](https://github.com/luminyra/disc) |
+| `identity` | crate's identity among the platform's services ([seal/workload](https://github.com/luminyra/seal/tree/main/workload)): both listeners serve mutual TLS as `spiffe://<trust_domain>/crate`, and crate reads ward's keys with its certificate |
+
+crate reads the configuration again on `SIGHUP`, and when the Consul key changes. The secrets of `ward.webhook` take effect at once; a change of anything else is logged and waits for a restart. A configuration that is not valid is logged and ignored.
+
+There is one kind of key. Whatever a backend may do with files, every backend of the app may do; run separate ward apps if that is too much.
+
+## Operating crate
+
+- **Replicas** share the database and need nothing else in common. The schema is migrated at start.
+- **Readiness**, `/readyz` on `internal.addr`, asks PostgreSQL and, when it is used, NATS. A storage that is away does not take crate out of service: it still lists and deletes files, and signs addresses.
+- **Metrics**, `/metrics` on `internal.addr`: `crate.uploads.created` and `crate.files.completed` by app and purpose, `crate.files.stored`, the bytes, `crate.uploads.refused` by app and reason, and `crate.files.deleted` by app, purpose and reason, besides those of the calls, the database, the jobs and the storage. No label holds an ID or a key.
+- **A database restored from a backup** may know files that the storage no longer has, whose addresses then answer 404, or lack files that the storage has, which nothing removes. Compare the two by the objects' names if it matters. It also has the files again of the users that ward deleted since, and ward does not tell of them again by itself. Stop crate, restore, delete its consumers of the stream, whose names start with `ward.events.group`, and start it: it then hears every deletion the stream still holds, 7 days of them unless ward keeps them for another time, and hearing of one twice does no harm. `nats consumer ls WARD_EVENTS` and `nats consumer rm WARD_EVENTS <name>` do it. Deletions older than that, and those told by webhook, have to be sent again to `ward.webhook`.
+
+## Limitations
+
+- crate does not look into files: it neither scans for viruses nor checks that an image is one.
+- Until the address of an upload expires, at most `upload.ttl`, whoever holds it can replace the file, even a completed one, with another of the same size and type. With a `sha256`, only with the same content.
+- A file sent in several parts has no `sha256`: storages do not check one for the whole file, so crate drops it rather than claim it.
+- Daily limits bound what is uploaded, not what is held. A backend that wants a quota on storage reads `GetUsage` and does not hand out uploads.
+- An address cannot be withdrawn from someone, other than by deleting the file.
+- A purpose cannot be renamed: files keep the name they were uploaded with.
+- Whoever ward deleted from an app can never upload to it again under the same ID. ward does not reuse IDs.
+- Variants are of images alone, not of videos or documents.
+- There is no web console.
+
+## Development
+
+crate needs Go 1.27 and builds against the other Luminyra modules through the workspace's `go.work`, which the Makefile finds by itself.
+
+```sh
+make check        # Formatting, module, vet, go fix and caskvet checks; race tests with coverage
+make integration  # Integration and end-to-end tests against a disposable PostgreSQL
+make lint         # golangci-lint with .golangci.yml
+make generate     # Regenerate the API bindings with buf
+make run          # Run crate with deploy/crate.local.toml, or CONFIG=<file>
+make image        # The crate:dev image, built from the workspace root
+```
+
+The use cases in `internal/application/files` are [writ](https://github.com/luminyra/writ) commands and queries, traced by otelwrit and logged by `writ.Log`. A command that writes runs in one transaction, in which `writsql.CommitTo` hands its domain events to the outbox for NATS and to [hail](https://github.com/luminyra/hail)'s queue for the app's webhook. The storage is only ever asked outside a transaction: `CompleteUpload` looks at it first and then records what it saw, guarded by the file's version.
+
+The integration tests use an S3 server in the test's process, `internal/adapter/storage/s3test`, which checks presigned requests as a real one does. The end-to-end tests run crate in process with ward's tokens, an embedded NATS server and the SDK. To run them against a real storage, name an empty bucket in `CRATE_TEST_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY`, and to include the variants, an imgproxy that reads it in `CRATE_TEST_IMGPROXY_URL`, `_KEY` and `_SALT`.
+
+## License
+
+[MIT](LICENSE)

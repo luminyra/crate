@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package crate.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/luminyra/crate/api/gen/go/crate/v1;cratev1";
+
+// FileStatus says where a file stands.
+enum FileStatus {
+  FILE_STATUS_UNSPECIFIED = 0;
+  // The upload was allowed and is not completed.
+  FILE_STATUS_PENDING = 1;
+  // The file is there and can be downloaded.
+  FILE_STATUS_READY = 2;
+}
+
+// File is what crate knows of a file. The file itself is in the storage.
+message File {
+  // Names the file within the app: <uploader>/<random>. The random part
+  // cannot be guessed.
+  string key = 1;
+  // The ID of the user or machine that the file belongs to, or "backend" for
+  // a file of the app itself.
+  string uploader = 2;
+  // The purpose that the upload named.
+  string purpose = 3;
+  // The file's name, when its uploader gave one.
+  string name = 4;
+  string content_type = 5;
+  // In bytes.
+  int64 size = 6;
+  // The Base64 SHA-256 that the storage checked. Empty when the uploader gave
+  // none, or the file was sent in several parts, which storages do not check
+  // as a whole.
+  string sha256 = 7;
+  FileStatus status = 8;
+  google.protobuf.Timestamp create_time = 9;
+  // When the upload was completed.
+  google.protobuf.Timestamp complete_time = 10;
+  // When crate deletes the file by itself: the end of its purpose's
+  // retention, or, while it is pending, of the time to complete it.
+  google.protobuf.Timestamp expire_time = 11;
+}
+
+// PartAddress is where to send one part of a file. Whoever holds it can use
+// it until it expires: do not log it.
+message PartAddress {
+  // The part's number, from 1.
+  int32 number = 1;
+  // The bytes of the file that the part holds: size bytes from offset.
+  int64 offset = 2;
+  int64 size = 3;
+  // The HTTP request to make, with the bytes as its body.
+  string method = 4;
+  string url = 5;
+  // Headers to send with exactly these values. A browser sets Content-Length
+  // by itself and refuses to have it set.
+  map<string, string> headers = 6;
+  google.protobuf.Timestamp expire_time = 7;
+}
+
+// Download is where a completed file is.
+message Download {
+  File file = 1;
+  // Answers a GET until expire_time. The same for a while, so that clients
+  // can cache the file. Whoever holds it can use it.
+  string url = 2;
+  google.protobuf.Timestamp expire_time = 3;
+  // The addresses of the variants asked for, by name, which expire at the
+  // same time. A variant that the file's purpose does not have, or of a file
+  // that is no image, is left out.
+  map<string, string> variant_urls = 4;
+}

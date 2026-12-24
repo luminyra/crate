@@ -1,0 +1,12 @@
+# The build context is the Luminyra workspace root. Send the Go modules that
+# go.work uses and nothing else.
+**/.git
+**/node_modules
+**/*.out
+**/bin
+**/dist
+site
+theme
+*.md
+# berth is a private repository: public services build without it.
+berth

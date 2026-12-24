@@ -1,0 +1,193 @@
+// Package storage is crate's object storage: one bucket of an S3-compatible
+// service, such as Amazon S3, Cloudflare R2, SeaweedFS or RustFS, with
+// github.com/luminyra/silo. The file of an app is at <app>/<key>. Uploads and
+// downloads go to the storage directly, at the addresses that this package
+// signs.
+package storage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/luminyra/crate/internal/application/files"
+	"github.com/luminyra/crate/internal/domain/file"
+	"github.com/luminyra/silo"
+)
+
+// finishTimeout bounds the assembling of a multipart upload, which a storage
+// may take minutes for.
+const finishTimeout = 5 * time.Minute
+
+// Config sets up the storage.
+type Config struct {
+	silo.Config
+	// PublicEndpoint is where clients reach the storage, when it is not
+	// Endpoint: the addresses are signed for it.
+	PublicEndpoint string
+	// Timeout bounds each request that crate itself sends.
+	Timeout time.Duration
+	// Lifetime is how long the address of a download works at least.
+	Lifetime time.Duration
+	// Window is how long a file keeps the same address.
+	Window time.Duration
+}
+
+// Storage signs the addresses of uploads and downloads, and assembles, looks
+// at and removes files.
+type Storage struct {
+	client *silo.Client
+	// uploads signs for the public endpoint, and downloads does so at the
+	// start of the current window, so that every address of a file is the same
+	// within it. They send no requests.
+	uploads, downloads *silo.Client
+	timeout            time.Duration
+	ttl, lifetime      time.Duration
+}
+
+var _ files.Storage = (*Storage)(nil)
+
+// New returns the storage of cfg.
+func New(cfg Config) (*Storage, error) {
+	client, err := silo.New(cfg.Config)
+	if err != nil {
+		return nil, err
+	}
+	public := cfg.Config
+	if cfg.PublicEndpoint != "" {
+		public.Endpoint = cfg.PublicEndpoint
+	}
+	uploads, err := silo.New(public)
+	if err != nil {
+		return nil, fmt.Errorf("public_endpoint: %w", err)
+	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	public.Now = func() time.Time { return now().UTC().Truncate(cfg.Window) }
+	downloads, err := silo.New(public)
+	if err != nil {
+		return nil, err
+	}
+	return &Storage{client: client, uploads: uploads, downloads: downloads, timeout: cfg.Timeout, ttl: cfg.Lifetime + cfg.Window, lifetime: cfg.Lifetime}, nil
+}
+
+// PartAddress signs a PUT of exactly the size of p, which the storage then
+// enforces, and for a file sent with one request, of its type and checksum.
+func (s *Storage) PartAddress(st file.State, p file.Part, ttl time.Duration) (files.Address, error) {
+	if st.Multipart() {
+		a, err := s.uploads.Upload(st.String(), st.UploadID).PresignPart(p.Number, p.Size, ttl)
+		return address(a), err
+	}
+	a, err := s.uploads.PresignPut(st.String(), p.Size, ttl, silo.PutOptions{ContentType: st.ContentType, ChecksumSHA256: st.SHA256})
+	return address(a), err
+}
+
+// DownloadAddress signs a GET whose response has the type of the file, whatever
+// the storage recorded, and is shown by a browser only when it is an image, a
+// sound or a video; a browser saves anything else.
+func (s *Storage) DownloadAddress(st file.State, shared bool) (files.Address, error) {
+	disposition := "attachment"
+	if st.Name != "" {
+		disposition = silo.Attachment(st.Name)
+	}
+	if top, _, _ := strings.Cut(st.ContentType, "/"); top == "image" || top == "audio" || top == "video" {
+		disposition = "inline" + strings.TrimPrefix(disposition, "attachment")
+	}
+	scope := "private"
+	if shared {
+		scope = "public"
+	}
+	a, err := s.downloads.PresignGet(st.String(), s.ttl, silo.ResponseHeaders{
+		ContentType: st.ContentType, ContentDisposition: disposition,
+		CacheControl: fmt.Sprintf("%s, max-age=%d, immutable", scope, int64(s.lifetime/time.Second)),
+	})
+	return address(a), err
+}
+
+func address(p silo.Presigned) files.Address {
+	return files.Address{Method: p.Method, URL: p.URL, Headers: p.Header, ExpiresAt: p.Expires}
+}
+
+// Start starts a multipart upload.
+func (s *Storage) Start(ctx context.Context, st file.State) (string, error) {
+	call, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	u, err := s.client.CreateUpload(call, st.String(), silo.PutOptions{ContentType: st.ContentType})
+	if err != nil {
+		return "", unavailable(ctx, err)
+	}
+	return u.ID, nil
+}
+
+// Finish assembles the parts that the storage lists, once they are exactly
+// those that the file was cut into.
+func (s *Storage) Finish(ctx context.Context, st file.State) error {
+	call, cancel := context.WithTimeout(ctx, finishTimeout)
+	defer cancel()
+	u := s.client.Upload(st.String(), st.UploadID)
+	parts, err := u.Parts(call)
+	if errors.Is(err, silo.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return unavailable(ctx, err)
+	}
+	if count, _ := st.Parts(); len(parts) != count {
+		return file.ErrNotUploaded
+	}
+	for i, p := range parts {
+		if want, ok := st.Part(i + 1); !ok || p.Number != want.Number || p.Size != want.Size {
+			return file.ErrNotUploaded
+		}
+	}
+	if _, err := u.Complete(call, parts); err != nil && !errors.Is(err, silo.ErrNotFound) {
+		return unavailable(ctx, err)
+	}
+	return nil
+}
+
+// Abort discards a multipart upload.
+func (s *Storage) Abort(ctx context.Context, st file.State) error {
+	call, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	if err := s.client.Upload(st.String(), st.UploadID).Abort(call); err != nil && !errors.Is(err, silo.ErrNotFound) {
+		return unavailable(ctx, err)
+	}
+	return nil
+}
+
+// Head returns what is at the key of a file.
+func (s *Storage) Head(ctx context.Context, id file.ID) (files.Object, error) {
+	call, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	info, err := s.client.Head(call, id.String())
+	if errors.Is(err, silo.ErrNotFound) {
+		return files.Object{}, file.ErrNotUploaded
+	}
+	if err != nil {
+		return files.Object{}, unavailable(ctx, err)
+	}
+	return files.Object{ContentType: info.ContentType, Size: info.Size}, nil
+}
+
+// Remove removes what is at the key of a file.
+func (s *Storage) Remove(ctx context.Context, id file.ID) error {
+	call, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	if err := s.client.Delete(call, id.String()); err != nil {
+		return unavailable(ctx, err)
+	}
+	return nil
+}
+
+// unavailable tells a failure of the storage from the end of the call.
+func unavailable(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", file.ErrUnavailable, err)
+}

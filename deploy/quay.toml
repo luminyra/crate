@@ -1,0 +1,49 @@
+# crate behind quay: merge this into quay's configuration. It routes FileService,
+# for signed-in users and machines, and nothing else: BackendService, under
+# /v1/backend and /crate.v1.BackendService, matches no route and stays inside.
+#
+# quay checks ward's access tokens and passes the caller on in Identity-* headers,
+# signed with the secret below; list the same secret in crate's
+# auth.gateway_secrets.
+
+[auth.identity]
+secret_file = "/run/secrets/quay-identity"   # openssl rand -base64 32
+
+[discovery.consul]
+consul = { addr = "http://consul:8500" }
+
+[[auth.providers]]
+name = "ward"
+ward.issuer = "https://auth.example.com"
+ward.apps = ["REPLACE_WITH_APP_ID"]          # the id of each of crate's [[apps]]
+
+[[clusters]]
+name = "crate-http"
+endpoints = [{ address = "crate:8080" }]
+
+# crate registers its gRPC listener in Consul with [discovery].
+[[clusters]]
+name = "crate-grpc"
+protocol = "h2c"
+discovery = { discoverer = "consul", service = "crate" }
+
+# HTTP/JSON, which crate serves itself.
+[[routes]]
+name = "crate"
+match = { hosts = ["api.example.com"], prefix = "/v1/files" }
+cluster = "crate-http"
+# Completing a file of many parts can take the storage minutes.
+timeout = "5m"
+plugins.auth.providers = ["ward"]
+# For a web app; the bucket needs CORS rules of its own, see the README.
+plugins.cors.allowed_origins = ["https://app.example.com"]
+plugins.cors.allowed_methods = ["GET", "POST", "DELETE"]
+plugins.cors.allowed_headers = ["Authorization", "Content-Type"]
+
+# gRPC.
+[[routes]]
+name = "crate-grpc"
+match = { hosts = ["api.example.com"], prefix = "/crate.v1.FileService" }
+cluster = "crate-grpc"
+stream_timeout = "5m"
+plugins.auth.providers = ["ward"]

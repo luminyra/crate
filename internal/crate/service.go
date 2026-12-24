@@ -1,0 +1,249 @@
+package crate
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/luminyra/cask"
+	"github.com/luminyra/conf"
+	cratev1 "github.com/luminyra/crate/api/gen/go/crate/v1"
+	"github.com/luminyra/crate/internal/adapter/persistence/migrations"
+	"github.com/luminyra/crate/internal/application/files"
+	"github.com/luminyra/crate/internal/port/rpc"
+	dovenats "github.com/luminyra/dove/nats"
+	"github.com/luminyra/dove/outbox"
+	"github.com/luminyra/hail"
+	"github.com/luminyra/ioc"
+	"github.com/luminyra/obs/otelhail"
+	"github.com/luminyra/obs/otelresil"
+	"github.com/luminyra/obs/oteltrans"
+	"github.com/luminyra/obs/telemetry"
+	"github.com/luminyra/resil"
+	"github.com/luminyra/srv"
+	"github.com/luminyra/trans/rest"
+	"github.com/luminyra/trans/rpc/mw"
+	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/nats-io/nats.go/jetstream"
+)
+
+// Service is the assembled crate process. srv runs it: the internal listener
+// first, so that crate answers /livez while it migrates; then the migrations,
+// the webhook dispatcher, the clean-up, the event relay, ward's events and the
+// API server. The container closes the resources after Run returns.
+type Service struct {
+	lifecycle *srv.App
+	webhook   *webhook
+	logger    *slog.Logger
+}
+
+// Watch reloads live while the service runs and applies the secrets of ward's
+// webhook. A change of any other setting is logged as one that waits for a
+// restart; an invalid configuration is logged and not applied. Call Watch
+// before Run.
+func (s *Service) Watch(live *conf.Live[Config]) {
+	live.OnChange(func(_, next *Config) {
+		if err := s.webhook.apply(next.Ward.Webhook); err != nil {
+			s.logger.Error("configuration not applied", slog.Any("error", err))
+			return
+		}
+		s.logger.Info("configuration reloaded")
+	})
+	live.OnError(func(err error) {
+		if errors.Is(err, conf.ErrRestart) {
+			s.logger.Warn("configuration change takes effect after a restart", slog.Any("error", err))
+			return
+		}
+		s.logger.Error("configuration not reloaded; the previous one stays", slog.Any("error", err))
+	})
+	s.lifecycle.Add(srv.Worker("config", live.Run))
+}
+
+// Run serves until ctx ends, then shuts down gracefully.
+func (s *Service) Run(ctx context.Context) error { return s.lifecycle.Run(ctx) }
+
+func registerService(c *ioc.Container) {
+	c.Provide(func(c *ioc.Container) (*Service, error) {
+		cfg, logger, db := c.Need[Config](), c.Need[*slog.Logger](), c.Need[*cask.DB]()
+		service := c.Need[*files.Service]()
+		life := cfg.Lifecycle
+		life.Logger = logger
+		announcer := c.Need[membership]().announcer
+		if announcer != nil && life.WithdrawTimeout == 0 {
+			// The announcer withdraws the registration before the service
+			// drains, within its own timeout.
+			life.WithdrawTimeout = cmp.Or(cfg.Discovery.Announce.Timeout, 5*time.Second)
+		}
+		lifecycle, err := srv.New(life)
+		if err != nil {
+			return nil, srv.UsageError(err)
+		}
+		lifecycle.Check("postgres", db.Ping)
+		s := &Service{lifecycle: lifecycle, webhook: &webhook{events: deletions(service), logger: logger}, logger: logger}
+		if err := s.webhook.apply(cfg.Ward.Webhook); err != nil {
+			return nil, srv.UsageError(err)
+		}
+		if !cfg.hears() {
+			logger.Warn("crate does not hear of deleted users: their files stay; set ward.events or ward.webhook")
+		}
+
+		addrs := map[string]func() net.Addr{}
+		if !cfg.Internal.Disabled {
+			internal := lifecycle.InternalServer(cfg.Internal.Addr, map[string]http.Handler{
+				"GET /metrics":                  c.Need[*telemetry.Instruments]().PrometheusHandler(),
+				"POST " + cfg.Ward.Webhook.Path: s.webhook,
+			})
+			addrs["internal"] = internal.Addr
+			lifecycle.Add(srv.Serve("internal", internal))
+		}
+		server, err := newServer(c, lifecycle)
+		if err != nil {
+			return nil, err
+		}
+		addrs["http"], addrs["grpc"] = server.HTTPAddr, server.GRPCAddr
+		dispatcher, err := newDispatcher(c)
+		if err != nil {
+			return nil, err
+		}
+		lifecycle.Add(
+			srv.Hook("migrations", func(ctx context.Context) error { return db.Migrate(ctx, migrations.FS) }, nil),
+			srv.Serve("webhooks", dispatcher),
+			srv.Worker("jobs", newJobs(c).run),
+		)
+		if err := addNATS(c, lifecycle); err != nil {
+			return nil, err
+		}
+		lifecycle.Add(srv.Serve("server", server))
+		if announcer != nil {
+			// Last, so that the registration is withdrawn first.
+			lifecycle.Add(srv.Serve("announce", announcer))
+		}
+		started := c.Need[Options]().Started
+		lifecycle.Add(srv.Hook("started", func(context.Context) error {
+			bound := map[string]net.Addr{}
+			for name, addr := range addrs {
+				if a := addr(); a != nil {
+					bound[name] = a
+					logger.Info("listening", slog.String("listener", name), slog.String("address", a.String()))
+				}
+			}
+			logger.Info("serving", slog.Any("apps", cfg.AppIDs()))
+			if started != nil {
+				started(bound)
+			}
+			return nil
+		}, nil))
+		return s, nil
+	})
+}
+
+// addNATS adds the relay of crate's events and the consumers of ward's, those
+// that are enabled.
+func addNATS(c *ioc.Container, lifecycle *srv.App) error {
+	cfg := c.Need[Config]()
+	if !cfg.Events.Enabled && !cfg.Ward.Events.Enabled {
+		return nil
+	}
+	nc, js := c.Need[natsConn](), c.Need[jetstream.JetStream]()
+	lifecycle.Check("nats", func(context.Context) error {
+		if !nc.IsConnected() {
+			return errors.New("not connected to NATS")
+		}
+		return nil
+	})
+	if cfg.Events.Enabled {
+		lifecycle.Add(srv.Serve("events", newEventRelay(c)))
+	}
+	if cfg.Ward.Events.Enabled {
+		consumers, err := eventConsumers(cfg.Ward.Events, js, c.Need[*files.Service](), c.Need[*telemetry.Instruments](), c.Need[*slog.Logger]())
+		if err != nil {
+			return err
+		}
+		lifecycle.Add(consumers...)
+	}
+	return nil
+}
+
+// newServer serves crate's API over gRPC and HTTP/JSON.
+func newServer(c *ioc.Container, lifecycle *srv.App) (*rest.Server, error) {
+	cfg, logger := c.Need[Config](), c.Need[*slog.Logger]()
+	auth := rpc.NewAuth(cfg.keys(), c.Need[*wardsdk.Verifier]())
+	id := c.Need[membership]().identity
+	middleware := rpc.Middleware(auth, logger)
+	var httpMiddleware []func(http.Handler) http.Handler
+	if id != nil {
+		// The calling service, such as the gateway, by its certificate or
+		// service token, apart from the app or user in authorization.
+		middleware = append([]mw.Server{mw.Workload(id.Authenticate)}, middleware...)
+		httpMiddleware = append(httpMiddleware, id.HTTP)
+		lifecycle.Add(srv.Worker("identity", id.Run))
+	}
+	server := rest.NewServer(rest.ServerOptions{
+		GRPCAddr: cfg.GRPC.Addr, HTTPAddr: cfg.HTTP.Addr, Logger: logger,
+		GRPCTLS: id.ServerTLS(), TLSConfig: id.ServerTLS(), HTTPMiddleware: httpMiddleware,
+		Middleware:      middleware,
+		Gateway:         rest.Options{ForwardHeaders: rpc.ForwardHeaders},
+		Ready:           lifecycle.ReadyHandler(),
+		Instrumentation: oteltrans.Instrumentation(c.Need[*telemetry.Instruments]()),
+		TrustedProxies:  cfg.HTTP.TrustedProxies,
+	})
+	service := c.Need[*files.Service]()
+	if err := cratev1.RegisterFileServiceTrans(server.Gateway(), &rpc.Files{Service: service, Auth: auth}); err != nil {
+		return nil, err
+	}
+	err := cratev1.RegisterBackendServiceTrans(server.Gateway(), &rpc.Backend{Service: service, Auth: auth})
+	return server, err
+}
+
+// newEventRelay publishes the committed events of the outbox to NATS JetStream,
+// each with the ID the outbox stamped as its message ID, which JetStream
+// deduplicates on.
+func newEventRelay(c *ioc.Container) *outbox.Relay {
+	cfg, box := c.Need[Config](), c.Need[*outbox.Outbox]()
+	pub := dovenats.NewStreamPublisher(c.Need[jetstream.JetStream](), eventStream(cfg.Events))
+	return box.Relay(pub, outbox.RelayConfig{
+		Interval: cfg.Events.Interval, Concurrency: cfg.Events.Concurrency, Retention: cfg.Events.Retention,
+		Retry:   c.Need[*otelresil.Metrics]().Retry("events", resil.Retry{Delay: 100 * time.Millisecond, MaxDelay: 30 * time.Second}),
+		Claimer: box.Claimer(), Logger: c.Need[baseLogger]().Logger,
+	})
+}
+
+// eventStream is the stream of the events, over every subject under the prefix,
+// kept for MaxAge. It describes the one that crate creates: an existing stream
+// is left as its owner configured it.
+func eventStream(cfg Events) jetstream.StreamConfig {
+	return jetstream.StreamConfig{
+		Name: cfg.Stream, Description: "crate's events: files completed and deleted",
+		Subjects: []string{cfg.SubjectPrefix + ".>"}, MaxAge: cfg.MaxAge, Storage: jetstream.FileStorage, Duplicates: 2 * time.Minute,
+	}
+}
+
+// newDispatcher posts the queued webhooks to the apps' endpoints.
+func newDispatcher(c *ioc.Container) (*hail.Dispatcher, error) {
+	cfg, ins := c.Need[Config](), c.Need[*telemetry.Instruments]()
+	endpoints := cfg.endpoints()
+	sender := &hail.Sender{UserAgent: "crate"}
+	if cfg.Webhooks.AllowPrivateNetworks {
+		// The operator names the URLs; hail's default client refuses internal
+		// addresses.
+		base := http.DefaultTransport.(*http.Transport).Clone()
+		base.MaxIdleConnsPerHost = hail.DefaultInFlight
+		sender.Client = &http.Client{
+			Transport:     base,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	return hail.NewDispatcher(c.Need[*hail.Queue](), hail.ResolverFunc(func(_ context.Context, app string) (hail.Endpoint, error) {
+		if ep, ok := endpoints[app]; ok {
+			return ep, nil
+		}
+		return hail.Endpoint{}, hail.ErrNoEndpoint
+	}), hail.DispatcherConfig{
+		Lifetime: cfg.Webhooks.Lifetime, Timeout: cfg.Webhooks.Timeout, Logger: c.Need[*slog.Logger](), Send: sender.Send,
+		Middleware: []hail.Middleware{otelhail.Middleware(ins)}, Extract: otelhail.Extract(ins), OnOutcome: otelhail.OnOutcome(ins, nil),
+	})
+}

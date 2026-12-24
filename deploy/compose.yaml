@@ -1,0 +1,121 @@
+services:
+  crate:
+    build:
+      # The Luminyra workspace root, so the build uses its go.work.
+      context: ../..
+      dockerfile: crate/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    # crate reads its whole configuration, secrets included, from one file:
+    # crate.local.toml, which dev.sh writes for local development.
+    command: ["-config", "/etc/crate/crate.toml"]
+    volumes:
+      - ./crate.local.toml:/etc/crate/crate.toml:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9090:9090"
+      # /metrics, the probes and ward's webhook, which clients must not reach.
+      - "127.0.0.1:9100:9100"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      bucket:
+        condition: service_completed_successfully
+
+  postgres:
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_DB: crate
+      POSTGRES_USER: crate
+      # The password in crate.local.toml's database.password.
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    ports:
+      - target: 5432
+        host_ip: 127.0.0.1
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "crate", "-d", "crate"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Where crate's events go, with events.enabled, and ward's come from, with
+  # ward.events.enabled.
+  nats:
+    image: nats:2.12.15-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
+    command: ["--jetstream", "--store_dir", "/data", "--http_port", "8222"]
+    ports:
+      - "127.0.0.1:4222:4222"
+    volumes:
+      - nats:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # The object storage: SeaweedFS, whose S3 gateway allows every origin.
+  storage: &seaweedfs
+    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
+    command: ["server", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data", "-ip=storage", "-ip.bind=0.0.0.0"]
+    configs:
+      - source: s3
+        target: /etc/seaweedfs/s3.json
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - storage:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8333/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  # Makes the bucket, once.
+  bucket:
+    <<: *seaweedfs
+    entrypoint: ["sh", "-c", "echo 's3.bucket.list' | weed shell -master=storage:9333 | grep -qw files || echo 's3.bucket.create -name files' | weed shell -master=storage:9333"]
+    command: []
+    configs: []
+    ports: []
+    volumes: []
+    healthcheck:
+      disable: true
+    depends_on:
+      storage:
+        condition: service_healthy
+
+  # Makes the variants of images, which it reads from the bucket itself, on
+  # localhost:8082.
+  imgproxy:
+    image: darthsim/imgproxy:v4.0.28@sha256:ad2742dd009b8b19d4056b0caa2299ca1f89151edb3a6a8060e2e59555470cae
+    env_file: ./imgproxy.local.env
+    environment:
+      IMGPROXY_USE_S3: "true"
+      IMGPROXY_S3_ENDPOINT: http://storage:8333
+      IMGPROXY_S3_REGION: us-east-1
+      # Nothing but the files of the bucket.
+      IMGPROXY_ALLOWED_SOURCES: s3://files/
+    ports:
+      - "127.0.0.1:8082:8080"
+    depends_on:
+      bucket:
+        condition: service_completed_successfully
+
+secrets:
+  postgres_password:
+    file: ./postgres-password
+
+configs:
+  s3:
+    file: ./s3.local.json
+
+volumes:
+  postgres:
+  nats:
+  storage:

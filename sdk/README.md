@@ -1,0 +1,57 @@
+# crate/sdk
+
+What a Go backend uses [crate](https://github.com/luminyra/crate) with, without crate's server.
+
+```sh
+go get github.com/luminyra/crate/sdk
+```
+
+The package is named `crate`:
+
+```go
+import crate "github.com/luminyra/crate/sdk"
+```
+
+| To | Use |
+|---|---|
+| Call crate with one of the app's `crate_sk_` keys | `Dial(ClientConfig)`, `Connect(ClientConfig, rpc.ClientOptions)`, `Client.Files` for the raw API |
+| Upload a file from an `io.Reader`, in parts when it is large | `Client.Upload(ctx, Upload, r)` |
+| Get addresses to download from, and of variants of images | `Client.DownloadURL`, `Client.DownloadURLs` |
+| Look a file up, list and delete files | `Client.File`, `Client.List`, `Client.Delete` |
+| Count what a user, or the app, holds | `Client.Usage` |
+| Receive events | `Events` with `Webhook` (HTTP, Standard Webhooks signatures) or `Events.Dove`, `NewConsumer`, `Subjects` (NATS) |
+
+The event types are in [`github.com/luminyra/crate/event`](../event).
+
+```go
+client, err := crate.Dial(crate.ClientConfig{Address: "crate.internal:9090", Key: os.Getenv("CRATE_KEY")})
+if err != nil {
+	return err
+}
+f, err := client.Upload(ctx, crate.Upload{Uploader: userID, Purpose: "document", ContentType: "application/pdf"}, report)
+if err != nil {
+	return err
+}
+return save(ctx, f.GetKey()) // store the key, never an address
+```
+
+`Upload` needs the exact `Size`, or a reader that can seek, such as an `*os.File`, which tells it. It sends the file straight to the storage, which the backend must be able to reach. A part that fails is sent again; a small file from a reader that cannot seek is sent once. Parts go one after another, each held in memory, 16 MiB unless crate is configured otherwise. When `Upload` fails, it deletes what it began. `Client.Storage` sets the HTTP client for it.
+
+`Connect` takes the options of [trans/rpc](https://github.com/luminyra/trans) instead of gRPC dial options: with a discoverer, `Address` may be `disc:///crate`, and [obs/oteltrans](https://github.com/luminyra/obs) `Client` adds tracing, a default deadline, retries of idempotent methods and a breaker.
+
+```go
+handler, err := crate.Webhook{
+	Secrets: []string{os.Getenv("CRATE_WEBHOOK_SECRET")},
+	Events: crate.Events{
+		FileDeleted: func(ctx context.Context, m event.Message[event.FileDeletedData]) error {
+			return forget(ctx, m.Data.Key)
+		},
+	},
+}.Handler()
+```
+
+The same event may arrive twice with the same ID: drop one already handled. When a function fails, crate sends the event again; one that does not decode is logged and dropped, since no retry would help.
+
+## License
+
+[MIT](../LICENSE)

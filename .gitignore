@@ -1,0 +1,12 @@
+.env
+.env.local
+/crate
+/coverage.out
+*.pem
+*.local.toml
+*.local.json
+*.local.env
+/deploy/postgres-password
+*.out
+*.test
+bin/

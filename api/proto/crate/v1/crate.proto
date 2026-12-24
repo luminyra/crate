@@ -1,0 +1,269 @@
+syntax = "proto3";
+
+package crate.v1;
+
+import "crate/v1/resources.proto";
+import "google/api/annotations.proto";
+import "trans/v1/access.proto";
+
+option go_package = "github.com/luminyra/crate/api/gen/go/crate/v1;cratev1";
+
+// FileService is crate's API for an app's signed-in users and machines. Call
+// it with Authorization: Bearer <ward access token>, or through a gateway that
+// signs the caller's identity. A caller reaches the files of the app that they
+// signed in to, and no others.
+//
+// To upload a file:
+//
+//  1. CreateUpload returns the file's key and the addresses of its parts. A
+//     small file has one part.
+//  2. Send the bytes of each part to its address, straight to the storage.
+//     When the response holds fewer addresses than part_count, or one has
+//     expired, GetPartAddresses returns more.
+//  3. CompleteUpload checks that the file is there. From then on it can be
+//     downloaded.
+service FileService {
+  // CreateUpload allows the caller to upload one file of exactly this type
+  // and size, if the purpose takes it from them and their daily limits allow.
+  rpc CreateUpload(CreateUploadRequest) returns (CreateUploadResponse) {
+    option (google.api.http) = {
+      post: "/v1/files/uploads"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // GetPartAddresses returns new addresses of parts of a pending upload of
+  // the caller's.
+  rpc GetPartAddresses(GetPartAddressesRequest) returns (GetPartAddressesResponse) {
+    option (google.api.http) = {
+      post: "/v1/files/{key=*/*}:partAddresses"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // CompleteUpload checks that the storage holds the file that was announced
+  // and makes it available. Calling it again changes nothing.
+  rpc CompleteUpload(CompleteUploadRequest) returns (File) {
+    option (google.api.http) = {
+      post: "/v1/files/{key=*/*}:complete"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // GetDownloadURLs returns the addresses of completed files: the caller's
+  // own, and those of purposes whose downloads are open to the app. Keys that
+  // name no such file are left out.
+  rpc GetDownloadURLs(GetDownloadURLsRequest) returns (GetDownloadURLsResponse) {
+    option (google.api.http) = {
+      post: "/v1/files/downloads"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // ListFiles lists the caller's completed files, the last completed first.
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse) {
+    option (google.api.http) = {get: "/v1/files"};
+    option (trans.v1.access) = {};
+  }
+
+  // DeleteFile deletes a file of the caller's, completed or not. Deleting one
+  // that is gone succeeds.
+  rpc DeleteFile(DeleteFileRequest) returns (DeleteFileResponse) {
+    option (google.api.http) = {delete: "/v1/files/{key=*/*}"};
+    option (trans.v1.access) = {};
+  }
+}
+
+// BackendService is crate's API for an app's backends. Call it with
+// Authorization: Bearer <one of the app's keys in crate's configuration>. It
+// reaches every file of that app and none of another. Keep it off the public
+// gateway.
+service BackendService {
+  // CreateUpload allows an upload on behalf of a user or machine, or for the
+  // app itself, of any purpose. Daily limits do not apply. The backend, or
+  // whoever it gives the addresses to, sends the parts; the backend or the
+  // uploader completes the upload.
+  rpc CreateUpload(BackendServiceCreateUploadRequest) returns (CreateUploadResponse) {
+    option (google.api.http) = {
+      post: "/v1/backend/files/uploads"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // GetPartAddresses returns new addresses of parts of a pending upload.
+  rpc GetPartAddresses(GetPartAddressesRequest) returns (GetPartAddressesResponse) {
+    option (google.api.http) = {
+      post: "/v1/backend/files/{key=*/*}:partAddresses"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // CompleteUpload checks that the storage holds the file that was announced
+  // and makes it available. Calling it again changes nothing.
+  rpc CompleteUpload(CompleteUploadRequest) returns (File) {
+    option (google.api.http) = {
+      post: "/v1/backend/files/{key=*/*}:complete"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // GetFile returns a file, pending or completed.
+  rpc GetFile(GetFileRequest) returns (File) {
+    option (google.api.http) = {get: "/v1/backend/files/{key=*/*}"};
+    option (trans.v1.access) = {};
+  }
+
+  // ListFiles lists completed files, of one uploader or of the whole app, the
+  // last completed first.
+  rpc ListFiles(BackendServiceListFilesRequest) returns (ListFilesResponse) {
+    option (google.api.http) = {get: "/v1/backend/files"};
+    option (trans.v1.access) = {};
+  }
+
+  // GetDownloadURLs returns the addresses of completed files of any purpose,
+  // for the backend to give to whom it likes. Keys that name no completed
+  // file are left out.
+  rpc GetDownloadURLs(GetDownloadURLsRequest) returns (GetDownloadURLsResponse) {
+    option (google.api.http) = {
+      post: "/v1/backend/files/downloads"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // DeleteFile deletes a file, completed or not. Deleting one that is gone
+  // succeeds.
+  rpc DeleteFile(DeleteFileRequest) returns (DeleteFileResponse) {
+    option (google.api.http) = {delete: "/v1/backend/files/{key=*/*}"};
+    option (trans.v1.access) = {};
+  }
+
+  // GetUsage returns how much one uploader, or the whole app, holds.
+  rpc GetUsage(GetUsageRequest) returns (Usage) {
+    option (google.api.http) = {get: "/v1/backend/usage"};
+    option (trans.v1.access) = {};
+  }
+}
+
+message CreateUploadRequest {
+  // One of the app's purposes in crate's configuration.
+  string purpose = 1;
+  // Without parameters, such as image/png. The purpose must take it.
+  string content_type = 2;
+  // The exact size in bytes.
+  int64 size = 3;
+  // Optional: the Base64 SHA-256 of the file. The storage then refuses other
+  // content. It is dropped when the file is sent in several parts.
+  string sha256 = 4;
+  // Optional: the file's name, up to 255 bytes, under which browsers save it.
+  string name = 5;
+}
+
+message BackendServiceCreateUploadRequest {
+  // The ID of the user or machine that the file belongs to. Empty means the
+  // app itself: the file's uploader is then "backend".
+  string uploader = 1;
+  // One of the app's purposes in crate's configuration.
+  string purpose = 2;
+  // Without parameters, such as image/png. The purpose must take it.
+  string content_type = 3;
+  // The exact size in bytes.
+  int64 size = 4;
+  // Optional: the Base64 SHA-256 of the file. The storage then refuses other
+  // content. It is dropped when the file is sent in several parts.
+  string sha256 = 5;
+  // Optional: the file's name, up to 255 bytes, under which browsers save it.
+  string name = 6;
+}
+
+message CreateUploadResponse {
+  File file = 1;
+  // How many parts the file is sent in. Each but the last has part_size
+  // bytes.
+  int32 part_count = 2;
+  int64 part_size = 3;
+  // The addresses of the first parts, up to 100.
+  repeated PartAddress parts = 4;
+}
+
+message GetPartAddressesRequest {
+  string key = 1;
+  // The numbers of the parts, from 1, at most 100.
+  repeated int32 numbers = 2;
+}
+
+message GetPartAddressesResponse {
+  // In the order asked for.
+  repeated PartAddress parts = 1;
+}
+
+message CompleteUploadRequest {
+  string key = 1;
+}
+
+message GetDownloadURLsRequest {
+  // At most 100.
+  repeated string keys = 1;
+  // The names of variants of images to return as well, as the app's purposes
+  // in crate's configuration define them, at most 10.
+  repeated string variants = 2;
+}
+
+message GetDownloadURLsResponse {
+  // In the order of the keys, each once.
+  repeated Download downloads = 1;
+}
+
+message ListFilesRequest {
+  // Optional: only files of this purpose.
+  string purpose = 1;
+  // At most 200; 50 when zero.
+  int32 page_size = 2;
+  // The next_page_token of the last page.
+  string page_token = 3;
+}
+
+message BackendServiceListFilesRequest {
+  // The user or machine, or "backend". Empty lists the whole app's files.
+  string uploader = 1;
+  // Optional: only files of this purpose.
+  string purpose = 2;
+  // At most 200; 50 when zero.
+  int32 page_size = 3;
+  // The next_page_token of the last page.
+  string page_token = 4;
+}
+
+message ListFilesResponse {
+  repeated File files = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+}
+
+message GetFileRequest {
+  string key = 1;
+}
+
+message DeleteFileRequest {
+  string key = 1;
+}
+
+message DeleteFileResponse {}
+
+message GetUsageRequest {
+  // The user or machine, or "backend". Empty means the whole app.
+  string uploader = 1;
+}
+
+// Usage is how much completed files hold. Pending uploads do not count.
+message Usage {
+  int64 files = 1;
+  int64 bytes = 2;
+}
