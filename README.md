@@ -13,7 +13,7 @@ crate is the file service of the Luminyra platform. An app's users and backends 
 - **Clean.** Uploads that were never completed go, with their parts, and so do files past their retention and those of users whom ward deleted, unless the purpose keeps them.
 - **Events.** `file.completed` and `file.deleted`, with the reason, go to NATS JetStream and, if the app asks, to its webhook. They are staged in the transaction of the change, so none is lost.
 
-<p align="center"><img src="https://images.luminyra.dev/luminyra/github/crate/cover.webp" alt="A wooden shipping crate with a teal cloth bundle rests on a low loading platform." width="640"></p>
+<p align="center"><img src="https://images.luminyra.dev/luminyra/github/crate/cover-v2.webp" alt="Colored brushstrokes surround a wooden shipping crate holding a teal bundle on a low platform." width="640"></p>
 
 ## Contents
 
@@ -53,7 +53,7 @@ curl -s -X POST localhost:8080/v1/backend/files/backend/T2K…:complete -H "Auth
 curl -s localhost:8080/v1/backend/files/downloads -H "Authorization: Bearer $CRATE_KEY" -H "Content-Type: application/json" -d '{"keys": ["backend/T2K…"]}'
 ```
 
-<a href="https://images.luminyra.dev/luminyra/github/crate/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/crate/demo.webp" alt="Ada gets a signed PUT URL from crate and uploads the image directly to S3. The file stays pending until Ada completes it. Bob, in the same app, then gets a signed GET URL and downloads the file from S3." width="960"></a>
+<a href="https://images.luminyra.dev/luminyra/github/crate/demo-v2.webp"><img src="https://images.luminyra.dev/luminyra/github/crate/demo-v2.webp" alt="Ada gets a signed PUT URL from crate and uploads directly to S3. Before Ada confirms the upload, the file has no download URL. After she confirms it, Bob in the same app gets a signed GET URL and downloads from S3." width="960"></a>
 
 ## Uploading
 
