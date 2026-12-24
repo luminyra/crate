@@ -15,6 +15,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A clean-up of abandoned uploads with their parts, expired and deleted files, and the files of users and machines that ward deleted, heard of over NATS or by webhook.
 - `file.completed` and `file.deleted` events over NATS JetStream and signed webhooks.
 - Discovery through Consul, workload identity, telemetry, `crate check` and `crate key`.
+
+## [sdk 0.1.0] - 2026-12-24
+
+Released as `sdk/v0.1.0`.
+
+### Added
+
 - sdk: the module `sdk`, package `crate`.
 
 ## [event 0.1.0, api 0.1.0] - 2026-12-24
