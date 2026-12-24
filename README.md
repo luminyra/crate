@@ -1,3 +1,5 @@
+<img align="right" src="https://images.luminyra.dev/luminyra/github/crate/logo-v5.webp" alt="An open wooden shipping crate holds a teal cloth bundle tied with coral cord." width="96" height="96">
+
 # crate
 
 crate is the file service of the Luminyra platform. An app's users and backends upload files straight to S3-compatible storage and download them from there, at addresses that crate signs, so no file ever passes through crate or your services. crate decides who may upload what, keeps what is known of each file, tells your backends of files that arrive and go, and cleans up after everything that was abandoned, deleted or has expired. It is named after the crate that goods are packed in.
@@ -10,6 +12,8 @@ crate is the file service of the Luminyra platform. An app's users and backends 
 - **Limits and usage.** Each user has a daily number of uploads and bytes, counted right when many arrive at once. Backends read how much a user, or the whole app, holds.
 - **Clean.** Uploads that were never completed go, with their parts, and so do files past their retention and those of users whom ward deleted, unless the purpose keeps them.
 - **Events.** `file.completed` and `file.deleted`, with the reason, go to NATS JetStream and, if the app asks, to its webhook. They are staged in the transaction of the change, so none is lost.
+
+<p align="center"><img src="https://images.luminyra.dev/luminyra/github/crate/cover.webp" alt="A wooden shipping crate with a teal cloth bundle rests on a low loading platform." width="640"></p>
 
 ## Contents
 
@@ -48,6 +52,8 @@ curl -T report.pdf -H "Content-Type: application/pdf" "http://localhost:8333/…
 curl -s -X POST localhost:8080/v1/backend/files/backend/T2K…:complete -H "Authorization: Bearer $CRATE_KEY"
 curl -s localhost:8080/v1/backend/files/downloads -H "Authorization: Bearer $CRATE_KEY" -H "Content-Type: application/json" -d '{"keys": ["backend/T2K…"]}'
 ```
+
+<a href="https://images.luminyra.dev/luminyra/github/crate/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/crate/demo.webp" alt="Ada gets a signed PUT URL from crate and uploads the image directly to S3. The file stays pending until Ada completes it. Bob, in the same app, then gets a signed GET URL and downloads the file from S3." width="960"></a>
 
 ## Uploading
 
