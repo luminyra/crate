@@ -523,7 +523,7 @@ func TestDeletedByWard(t *testing.T) {
 	}
 	eventually(t, "bob's avatar to be removed", func() bool { return !e.stored("shop", bobs.Key) })
 	// Any other change waits for a restart, and is told of.
-	if err := os.WriteFile(e.config, []byte(strings.Replace(changed, "daily_uploads = 20", "daily_uploads = 21", 1)), 0o600); err != nil {
+	if err := os.WriteFile(e.config, []byte(strings.Replace(changed, `level = "debug"`, `level = "info"`, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {

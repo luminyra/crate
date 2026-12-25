@@ -30,7 +30,7 @@ func open(t *testing.T, s3 *s3test.Server, edit func(*storage.Config)) *storage.
 }
 
 func state(contentType, name string) file.State {
-	return file.State{App: "shop", Key: "u1/K", ContentType: contentType, Name: name, Size: 3}
+	return file.State{App: "shop", Key: "u1/K", ContentType: contentType, Name: name, Size: 3, Bucket: s3test.Bucket}
 }
 
 // An address stays the same within a window, so that it can be cached, and
@@ -122,7 +122,7 @@ func TestPublicEndpoint(t *testing.T) {
 		t.Errorf("%s %v, %s %v", up.URL, err, down.URL, derr)
 	}
 	s3.Put(st.String(), s3test.File{ContentType: "image/png", Data: []byte("abc")})
-	if o, err := s.Head(t.Context(), st.ID); err != nil || o.Size != 3 || o.ContentType != "image/png" {
+	if o, err := s.Head(t.Context(), st); err != nil || o.Size != 3 || o.ContentType != "image/png" {
 		t.Error(o, err)
 	}
 }
@@ -165,15 +165,15 @@ func TestMultipart(t *testing.T) {
 	if err := s.Abort(ctx, st); err != nil {
 		t.Errorf("abort a finished upload: %v", err)
 	}
-	if o, err := s.Head(ctx, st.ID); err != nil || o.Size != st.Size || o.ContentType != "video/mp4" {
+	if o, err := s.Head(ctx, st); err != nil || o.Size != st.Size || o.ContentType != "video/mp4" {
 		t.Error(o, err)
 	}
 	for range 2 {
-		if err := s.Remove(ctx, st.ID); err != nil {
+		if err := s.Remove(ctx, st); err != nil {
 			t.Error(err)
 		}
 	}
-	if _, err := s.Head(ctx, st.ID); !errors.Is(err, file.ErrNotUploaded) {
+	if _, err := s.Head(ctx, st); !errors.Is(err, file.ErrNotUploaded) {
 		t.Error(err)
 	}
 }
@@ -187,8 +187,8 @@ func TestUnavailable(t *testing.T) {
 		"start":  func(ctx context.Context) error { _, err := s.Start(ctx, st); return err },
 		"finish": func(ctx context.Context) error { return s.Finish(ctx, st) },
 		"abort":  func(ctx context.Context) error { return s.Abort(ctx, st) },
-		"head":   func(ctx context.Context) error { _, err := s.Head(ctx, st.ID); return err },
-		"remove": func(ctx context.Context) error { return s.Remove(ctx, st.ID) },
+		"head":   func(ctx context.Context) error { _, err := s.Head(ctx, st); return err },
+		"remove": func(ctx context.Context) error { return s.Remove(ctx, st) },
 	}
 	gone, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -208,5 +208,44 @@ func TestUnavailable(t *testing.T) {
 	cfg.Bucket = ""
 	if _, err := storage.New(cfg); err == nil {
 		t.Error("no bucket passes")
+	}
+}
+
+// A file is read from and removed in the bucket that it was uploaded to, and is
+// out of reach, not gone, when the configuration does not list that one.
+func TestBuckets(t *testing.T) {
+	s3 := s3test.New(t)
+	both, one := open(t, s3, func(c *storage.Config) { c.Buckets = []string{s3test.Other} }), open(t, s3, nil)
+	if !both.Has(s3test.Bucket) || !both.Has(s3test.Other) || one.Has(s3test.Other) || one.Has("") {
+		t.Error("the buckets are not those of the configuration")
+	}
+	st := state("image/png", "")
+	st.Bucket = s3test.Other
+	s3.Put(s3test.Other+":"+st.String(), s3test.File{ContentType: "image/png", Data: []byte("abc")})
+	if a, err := both.DownloadAddress(st, true); err != nil || !strings.Contains(a.URL, "/"+s3test.Other+"/"+st.String()+"?") {
+		t.Errorf("%s, %v", a.URL, err)
+	}
+	if o, err := both.Head(t.Context(), st); err != nil || o.Size != 3 {
+		t.Errorf("%+v, %v", o, err)
+	}
+	for what, try := range map[string]func() error{
+		"part":     func() error { _, err := one.PartAddress(st, file.Part{Number: 1, Size: 3}, time.Minute); return err },
+		"download": func() error { _, err := one.DownloadAddress(st, true); return err },
+		"operator": func() error { _, err := one.OperatorAddress(st, false, time.Minute); return err },
+		"start":    func() error { _, err := one.Start(t.Context(), st); return err },
+		"finish":   func() error { return one.Finish(t.Context(), st) },
+		"abort":    func() error { return one.Abort(t.Context(), st) },
+		"head":     func() error { _, err := one.Head(t.Context(), st); return err },
+		"remove":   func() error { return one.Remove(t.Context(), st) },
+	} {
+		if err := try(); !errors.Is(err, file.ErrUnavailable) {
+			t.Errorf("%s in a bucket that is not listed: %v", what, err)
+		}
+	}
+	if err := both.Remove(t.Context(), st); err != nil {
+		t.Error(err)
+	}
+	if _, ok := s3.File(s3test.Other + ":" + st.String()); ok {
+		t.Error("the file is still there")
 	}
 }

@@ -16,7 +16,7 @@ const mib = 1 << 20
 var (
 	at     = time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
 	rules  = file.Rules{SingleUpTo: 64 * mib, PartSize: 16 * mib, CompleteWithin: 24 * time.Hour}
-	photos = file.Purpose{Name: "photo", Types: map[string]int64{"image/png": 100 * mib, "image/svg+xml": mib}, Variants: []string{"thumb"}}
+	photos = file.Purpose{Name: "photo", Types: map[string]int64{"image/png": 100 * mib, "image/svg+xml": mib}, Variants: []file.Variant{{Name: "thumb"}}, Bucket: "files"}
 	sum    = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
 )
 
@@ -44,6 +44,42 @@ func TestKeys(t *testing.T) {
 	}
 }
 
+func TestClosedPurpose(t *testing.T) {
+	closed := photos
+	closed.Closed = true
+	if _, err := file.NewUpload(spec(nil), closed, rules, at); !errors.Is(err, file.ErrPurposeClosed) {
+		t.Error(err)
+	}
+}
+
+func TestPurposeValidate(t *testing.T) {
+	good := func() file.Purpose {
+		return file.Purpose{
+			Name: "photo", Downloads: file.ToApp, Types: map[string]int64{"image/png": 1}, Retention: time.Hour,
+			Variants: []file.Variant{{Name: "thumb", Resize: "fill", Width: 1, Height: 1, Format: "webp"}, {Name: "wide", Resize: "fit", Width: 1, Format: "png", Quality: 100}},
+		}
+	}
+	if err := good().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*file.Purpose){
+		"name": func(p *file.Purpose) { p.Name = "a b" }, "downloads": func(p *file.Purpose) { p.Downloads = "all" }, "no types": func(p *file.Purpose) { p.Types = nil },
+		"type": func(p *file.Purpose) { p.Types["PNG"] = 1 }, "SVG": func(p *file.Purpose) { p.Types["image/svg+xml"] = 1 }, "HTML": func(p *file.Purpose) { p.Types["text/html"] = 1 },
+		"no size": func(p *file.Purpose) { p.Types["image/png"] = 0 }, "size": func(p *file.Purpose) { p.Types["image/png"] = file.MaxSize + 1 },
+		"retention": func(p *file.Purpose) { p.Retention = -time.Hour }, "part of a second": func(p *file.Purpose) { p.Retention = time.Millisecond },
+		"no image": func(p *file.Purpose) { p.Types = map[string]int64{"application/pdf": 1} }, "twice": func(p *file.Purpose) { p.Variants[1].Name = "thumb" },
+		"many": func(p *file.Purpose) { p.Variants = make([]file.Variant, 11) }, "variant's name": func(p *file.Purpose) { p.Variants[0].Name = "a b" },
+		"resize": func(p *file.Purpose) { p.Variants[0].Resize = "crop" }, "fill": func(p *file.Purpose) { p.Variants[0].Height = 0 }, "fit": func(p *file.Purpose) { p.Variants[1].Width = 0 },
+		"wide": func(p *file.Purpose) { p.Variants[0].Width = file.MaxSide + 1 }, "negative": func(p *file.Purpose) { p.Variants[0].Height = -1 },
+		"format": func(p *file.Purpose) { p.Variants[0].Format = "svg" }, "quality": func(p *file.Purpose) { p.Variants[1].Quality = 101 },
+	} {
+		p := good()
+		if change(&p); !errors.Is(p.Validate(), file.ErrInvalid) {
+			t.Errorf("%s passes", name)
+		}
+	}
+}
+
 func TestNewUpload(t *testing.T) {
 	f, err := file.NewUpload(spec(func(s *file.Spec) { s.ContentType, s.SHA256, s.Name = " Image/PNG", sum, "报告.png" }), photos, rules, at)
 	if err != nil {
@@ -51,7 +87,7 @@ func TestNewUpload(t *testing.T) {
 	}
 	s := f.State()
 	if s.ContentType != "image/png" || s.SHA256 != sum || s.Status != file.Pending || s.Multipart() || !s.DueAt().Equal(at.Add(24*time.Hour)) ||
-		s.String() != "shop/"+s.Key || file.UploaderOf(s.Key) != "u1" {
+		s.Bucket != "files" || s.String() != "shop/"+s.Key || file.UploaderOf(s.Key) != "u1" {
 		t.Errorf("%+v", s)
 	}
 	for name, c := range map[string]struct {
@@ -191,7 +227,12 @@ func TestTypes(t *testing.T) {
 	if file.ValidType("image/png; q=1") || file.ValidType("IMAGE/png") || file.ValidType("image") {
 		t.Error("a malformed type passes")
 	}
-	if !photos.HasVariant("thumb", "image/png") || photos.HasVariant("thumb", "application/pdf") || photos.HasVariant("large", "image/png") {
-		t.Error("variants")
+	for _, c := range []struct {
+		name, t string
+		want    bool
+	}{{"thumb", "image/png", true}, {"thumb", "application/pdf", false}, {"large", "image/png", false}} {
+		if v, ok := photos.Variant(c.name, c.t); ok != c.want || ok && v.Name != c.name {
+			t.Errorf("variant %s of %s: %v, %v", c.name, c.t, v, ok)
+		}
 	}
 }

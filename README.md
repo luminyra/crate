@@ -19,7 +19,7 @@ crate is the file service of the Luminyra platform. An app's users and backends 
 ## Contents
 
 - [Status](#status) · [Quick start](#quick-start) · [Uploading](#uploading) · [Downloading](#downloading) · [Who may download](#who-may-download) · [Purposes](#purposes) · [Variants](#variants)
-- [Deleting and cleaning up](#deleting-and-cleaning-up) · [Events](#events) · [The console](#the-console) · [Behind quay, with ward](#behind-quay-with-ward) · [The bucket](#the-bucket) · [API](#api) · [Go SDK](#go-sdk) · [Configuration](#configuration) · [Operating crate](#operating-crate) · [Limitations](#limitations) · [Development](#development)
+- [Deleting and cleaning up](#deleting-and-cleaning-up) · [Events](#events) · [The console](#the-console) · [Apps](#apps) · [Secrets](#secrets) · [Behind quay, with ward](#behind-quay-with-ward) · [The bucket](#the-bucket) · [API](#api) · [Go SDK](#go-sdk) · [Configuration](#configuration) · [Operating crate](#operating-crate) · [Limitations](#limitations) · [Development](#development)
 
 ## Status
 
@@ -34,13 +34,26 @@ Released as v0.x. The configuration, the API and the error codes may still chang
 
 ## Quick start
 
-crate needs PostgreSQL, a bucket, a ward to sign users in, and NATS with JetStream for its events. `make dev` runs crate, PostgreSQL, NATS, [SeaweedFS](https://github.com/seaweedfs/seaweedfs) with a bucket, and imgproxy with Compose. The first time, it writes `deploy/crate.local.toml` from [deploy/crate.toml](deploy/crate.toml) with fresh secrets. Fill in the app first:
+crate needs PostgreSQL, a bucket, a ward to sign users in, and NATS with JetStream for its events. `make dev` runs crate, PostgreSQL, NATS, [SeaweedFS](https://github.com/seaweedfs/seaweedfs) with a bucket, and imgproxy with Compose. The first time, it writes `deploy/crate.local.toml` from [deploy/crate.toml](deploy/crate.toml) with fresh secrets. Name the ward app that operators sign in to first:
 
 ```sh
-go run ./cmd/crate key           # Prints a crate_sk_ key
 make dev                         # Writes deploy/crate.local.toml and stops
-$EDITOR deploy/crate.local.toml  # The app's ID and the key
+$EDITOR deploy/crate.local.toml  # console.app
 make dev                         # crate on :8080 (HTTP), :9090 (gRPC) and :9100 (metrics, probes, ward's webhook)
+```
+
+Add your app of ward, with the access token of an operator who has the role `crate.settings`, give it a purpose, and make a key for its backend:
+
+```sh
+admin=(-H "Authorization: Bearer $OPERATOR_TOKEN" -H "Content-Type: application/json")
+curl -s localhost:8080/v1/admin/apps "${admin[@]}" -d "{\"appId\": \"$APP_ID\"}"
+# {"app":{"appId":"…","name":"Shop","limits":{"dailyUploads":"300","dailyBytes":"1073741824"},"enabled":true},"revision":"2",…}
+curl -s -X PUT "localhost:8080/v1/admin/apps/$APP_ID" "${admin[@]}" -d '{"revision": "2", "enabled": true,
+  "limits": {"dailyUploads": "300", "dailyBytes": "1073741824"},
+  "purposes": [{"name": "document", "uploaders": ["users"], "downloads": "DOWNLOADS_BACKEND",
+    "types": [{"contentType": "application/pdf", "maxSize": "1073741824"}], "keepDeleted": true}]}'
+curl -s "localhost:8080/v1/admin/apps/$APP_ID/keys" "${admin[@]}" -d '{"name": "backend"}'
+# {"key":{"keyId":"01a2…","name":"backend","hint":"••••Q7KD",…},"secret":"crate_sk_…"}   the key, shown this once
 ```
 
 Then upload a file for the app itself, with its key:
@@ -101,42 +114,31 @@ await api("POST", `/v1/files/${file.key}:complete`, {});
 
 The uploader can always read their own files, whatever the rule, and the backend can read every file of its app. Nobody can read a file of another app. An address that was given out works until it expires, also for someone who has lost access meanwhile; shorten `download.lifetime` and `download.window` if that matters.
 
-A change of `downloads` applies to every file of the purpose, also those uploaded before. Files of a purpose that is no longer configured are treated as `"backend"`.
+A change of `downloads` applies to every file of the purpose, also those uploaded before. Files of a purpose that the app no longer has are treated as `"backend"`.
 
 ## Purposes
 
-```toml
-[[apps.purposes]]
-name = "avatar"
-uploaders = ["users"]
-downloads = "app"
-types = { "image/jpeg" = 10485760, "image/png" = 10485760 }
-variants = { thumb = { resize = "fill", width = 200, height = 200, format = "webp" } }
-
-[[apps.purposes]]
-name = "contract"
-uploaders = ["backend"]
-downloads = "backend"
-types = { "application/pdf" = 104857600 }
-on_uploader_deleted = "keep"
-retention = "87600h"
-```
+An app takes files for its purposes, up to 50, which operators set with [`UpdateApp`](#apps):
 
 | Setting | Meaning |
 |---|---|
 | `name` | What an upload names. crate knows nothing of what it means. |
-| `uploaders` | `users`, `machines` or both; `backend` alone for neither. The app's backend always may. |
-| `downloads` | `app` or `backend`: see [above](#who-may-download). |
+| `uploaders` | `users`, `machines` or both; none for neither. The app's backend always may. |
+| `downloads` | `DOWNLOADS_APP` or `DOWNLOADS_BACKEND`: see [above](#who-may-download). |
 | `types` | The content types taken, with the largest size of each in bytes. |
-| `retention` | Optional: how long after its completion a file is deleted. It applies to files completed from then on; `expireTime` says when. |
-| `on_uploader_deleted` | What becomes of the files of a user or machine whom ward deleted: `delete`, the default, or `keep`, for what outlives an employee. |
+| `retentionSeconds` | Optional: how long after its completion a file is deleted. `expireTime` of the file says when. |
+| `keepDeleted` | Whether the files stay of a user or machine whom ward deleted, as what outlives an employee does. |
 | `variants` | Optional: [smaller versions](#variants) of its images. |
+| `bucket` | Optional: one of [the buckets](#the-bucket) in place of the default one. |
+| `closed` | Takes no more files. |
 
-`crate check` refuses types whose files can run script in a browser, or that hold parts of any type: SVG and all other XML, HTML, JavaScript, `multipart/*` and `message/*`. crate does not look into files, so a file may not be what its type says. The storage serves it under the type that was announced, so a browser does not run it either way.
+**A change never takes away a file that is there.** `types`, `uploaders`, `bucket` and `retentionSeconds` are for the files to come: those of before can be downloaded as before, stay in the bucket that they were uploaded to, and expire when they were to. An upload that was allowed is completed as it began. `downloads`, `keepDeleted` and `variants` hold for old files too. A purpose that has files can be neither removed nor renamed, which would hide them from the app: `CRATE_PURPOSE_IN_USE`. Close it instead.
+
+crate refuses types whose files can run script in a browser, or that hold parts of any type: SVG and all other XML, HTML, JavaScript, `multipart/*` and `message/*`. crate does not look into files, so a file may not be what its type says. The storage serves it under the type that was announced, so a browser does not run it either way.
 
 ## Variants
 
-With `[imgproxy]`, a purpose names variants of its images. `GetDownloadURLs` with `variants: ["thumb"]` then returns their addresses in `variantUrls`, next to that of the original and working as long. A variant that a file's purpose does not have, or of a file that is no image, is left out; a name that no purpose of the app has is an error.
+With `[imgproxy]`, a purpose may have up to 10 variants of its images. `GetDownloadURLs` with `variants: ["thumb"]` then returns their addresses in `variantUrls`, next to that of the original and working as long. A variant that a file's purpose does not have, or of a file that is no image, is left out; a name that no purpose of the app has is an error.
 
 | Setting | Meaning |
 |---|---|
@@ -147,7 +149,7 @@ With `[imgproxy]`, a purpose names variants of its images. `GetDownloadURLs` wit
 
 Clients cannot choose anything else: each address is signed with imgproxy's key and salt, and names the file, the variant and when it expires. Variants never carry metadata, such as where a photo was taken; the original has whatever its uploader left in it.
 
-Run imgproxy with the same key and salt, access to the bucket, and to nothing else:
+Run imgproxy with the same key and salt, access to the buckets, and to nothing else:
 
 ```sh
 IMGPROXY_KEY=<hex of 32 random bytes>    # imgproxy.key
@@ -155,11 +157,11 @@ IMGPROXY_SALT=<hex of 32 random bytes>   # imgproxy.salt
 IMGPROXY_USE_S3=true
 IMGPROXY_S3_ENDPOINT=http://storage:8333 # as storage.endpoint; none for Amazon S3
 IMGPROXY_S3_REGION=us-east-1
-IMGPROXY_ALLOWED_SOURCES=s3://files/     # the bucket, with the slash
-AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…   # may read the bucket
+IMGPROXY_ALLOWED_SOURCES=s3://files/     # each bucket, with the slash and commas between them
+AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…   # may read the buckets
 ```
 
-Its `IMGPROXY_SIGNATURE_SIZE` must stay at 32, the default. imgproxy makes a variant anew for each request, so put a CDN in front of it. Without `[imgproxy]` there are no variants, and `crate check` and crate itself refuse a purpose that names some.
+Its `IMGPROXY_SIGNATURE_SIZE` must stay at 32, the default. imgproxy makes a variant anew for each request, so put a CDN in front of it. Without `[imgproxy]` there are no variants, and a purpose with some is refused.
 
 ## Deleting and cleaning up
 
@@ -173,7 +175,7 @@ crate deletes by itself, with the same job:
 
 A file is always deleted in the database first, and removed from the storage after that has committed. A `CompleteUpload` at the same moment either wins, and the file stays, or finds it gone. While an address of its upload might still work, crate remembers the file, and removes it once more at the end. When the storage is away, files wait and are tried again every five minutes. Replicas share the work.
 
-Files of a purpose that is no longer configured are kept when their uploader is deleted, with a warning in the log, since crate cannot know any more whether to keep them. Leave a purpose in the configuration with `uploaders = ["backend"]` to stop taking files for it.
+An upload that begins in the second before a purpose is removed may leave a file without one. Such a file is kept when its uploader is deleted, with a warning in the log, since crate cannot know any more whether to keep it.
 
 ### Files that something else refers to
 
@@ -196,13 +198,14 @@ Nothing tells of an upload that was never completed. With `events.enabled`, crat
 
 ```toml
 [console]
-app = "01J9ZQ4M3V6B7N8P9R0S1T2U3W"        # the console's ward app, not one of [[apps]]
+app = "01J9ZQ4M3V6B7N8P9R0S1T2U3W"        # the console's ward app, which crate cannot serve
 admin_roles = ["crate.admin"]             # the default
+settings_roles = ["crate.settings"]       # the default
 viewer_roles = ["crate.viewer"]           # the default
 cors_origins = ["https://console.example.com"]
 ```
 
-- **Who may do what.** The browser calls with ward's access token of `console.app`, whose roles crate checks at each call. A viewer sees everything that crate knows of files, their names and keys included, and how the apps are configured, without secrets. Only an admin opens or deletes a file. Neither an app's keys, nor its users' tokens, nor a machine's work here, and an operator's token works nowhere else in crate. An operator sees all of crate's apps.
+- **Who may do what.** The browser calls with ward's access token of `console.app`, whose roles crate checks at each call. A viewer sees everything that crate knows of files, their names and keys included, and how the apps are set up, without secrets. Only an admin opens or deletes a file, and only who has a settings role changes [apps](#apps). Neither of the two includes the other: give both to who does both. Neither an app's keys, nor its users' tokens, nor a machine's work here, and an operator's token works nowhere else in crate. An operator sees all of crate's apps.
 - **Opening a file** gives addresses of it and its variants that work for five minutes and that no cache keeps. The audit log records who asked for which file before the address is given out.
 - **Deleting a file** needs a reason and does what the app's backend can do: the file is gone at once, the storage is cleaned up after it, and the app gets `file.deleted`, with the reason `operator`. What the operator wrote stays in the audit log.
 - **The overview** costs the same however many files there are. crate counts what each purpose holds, and the uploads of each day, in the transaction that changes them, console or not. An upload counts for the day, in UTC, that it was allowed on: as completed, as abandoned when it was deleted before, or as pending. The days are kept for 90 days.
@@ -211,9 +214,43 @@ cors_origins = ["https://console.example.com"]
 
 The key of a file whose `downloads` is `"app"` is all that a user of that app needs to read it. A viewer who also has an account in the app could therefore read such a file through `FileService`, unrecorded; give the role accordingly.
 
+## Apps
+
+Which apps of ward crate serves, and how, is in the database. Operators change it with `AdminService` while crate runs, and a change holds for every replica within about a second.
+
+| Of an app | Calls | What it is |
+|---|---|---|
+| Itself | `CreateApp`, `UpdateApp`, `DeleteApp` | Its ID at ward, and whether it is on. crate asks ward for its name and icon |
+| [Purposes](#purposes) and limits | `UpdateApp` | What it takes files for, and what each user and machine may upload in a day, which starts at midnight UTC |
+| Keys | `CreateAppKey`, `RevokeAppKey` | Up to 20 `crate_sk_` keys of its backends. crate keeps the SHA-256 of each; the key is in the answer that makes it, and nowhere after |
+| Webhook | `SaveWebhook`, `DeleteWebhook` | Where its [events](#events) go. The setting `events`, such as `file.deleted`, or all without it; the secrets `url`, `secret` (`whsec_…`) and `previous_secret`, which signs too while the receiver moves from it |
+| Ward key | `SetWardKey` | One of its secret keys at ward, for `crate user delete`. An `rk_` key, which only reads, is enough |
+
+- **Who may change it.** An operator with one of `console.settings_roles`. Every operator may read it, without secrets. Give the role with care: who has it can make a key for an app's backend, and read and delete any file of the app with it, unrecorded.
+- **Two at a time.** What was read has a `revision`, which a save gives back. When somebody saved meanwhile, it fails with `CRATE_SETTINGS_CHANGED`: read it again. A revision never comes back, not even when something was deleted and set up anew.
+- **Turned off,** an app's backends and users are refused with `CRATE_UNKNOWN_APP`, and its webhook gets nothing, not even later. Its files stay, are cleaned up, and go with those who uploaded them. Only an app that nobody ever uploaded to can be deleted.
+- **What cannot be used,** as after a change of the database by hand, holds back nothing else. An app or a webhook goes on as it was, and the answers say so in `problem`. A crate that starts with it has nothing from before: it refuses the app with `CRATE_APP_UNUSABLE` (503), deletes no files of its deleted users until it knows which stay, and keeps the events of a webhook until it can send them. Saving again repairs it.
+- **Internal networks are out of reach.** crate posts webhooks only to public addresses, and checks the address that a name resolves to when it connects. For an app on a network of your own, list that network in the configuration file, which operators cannot change: `webhooks.allow_networks = ["10.1.2.0/24"]`.
+- **The storage stays in the file.** Its address and credentials are not for operators: with others, no file could be read, and the credentials may open more than crate's buckets. The file lists the buckets, and operators choose among them.
+- **The audit log** has each change with the names of what was changed, such as `purposes.avatar`, and no value: `app.create`, `app.update`, `app.ward_key`, `app.delete`, `key.create`, `key.revoke`, `webhook.save` and `webhook.delete`.
+
+## Secrets
+
+The URLs and secrets of webhooks and the apps' ward keys are sealed in the database with a key that is in the configuration:
+
+```toml
+[secrets]
+key_file = "/run/secrets/crate-key"   # or key = "…": 32 bytes in base64, from crate keygen
+```
+
+They can be used and replaced, but not read back: an answer has the end of one, if it is long enough, and the host of a URL. Each is bound to its app, its revision and the settings beside it, so that nobody who can only write to the database has it used elsewhere.
+
+- **Keep a copy** apart from the database's backups. Without the key, crate starts and says which secrets must be entered again.
+- **To replace it**, make a new one with `crate keygen`, set it as `key` with another `key_id`, move the old one to `previous = { "1" = "…" }`, and restart every replica. At its start crate seals everything with the new key. A replica that still ran with the old key may have saved something meanwhile, so once all have the new one, restart one more time: when its log says `every stored secret is sealed with the current key`, the old one can go.
+
 ## Behind quay, with ward
 
-**In ward**, crate needs no client, and a secret key only for `crate user delete`. It reads ward's public keys, from `<auth.issuer>/.well-known/jwks.json` or `auth.jwks_url`; with `[discovery]`, `disc:///ward-http/.well-known/jwks.json` finds ward in Consul. List the ID of each ward app in `[[apps]]`. Then let crate hear of deleted users and machines, in one of two ways:
+**In ward**, crate needs no client, and a secret key only for `crate user delete`. It reads ward's public keys, from `<auth.issuer>/.well-known/jwks.json` or `auth.jwks_url`; with `[discovery]`, `disc:///ward-http/.well-known/jwks.json` finds ward in Consul. [Add each ward app](#apps) by its ID. Then let crate hear of deleted users and machines, in one of two ways:
 
 - **NATS.** ward publishes to the `WARD_EVENTS` stream when its `nats.url` is set. Point it at crate's NATS and set `ward.events.enabled = true`. crate's replicas share two durable consumers of `ward.events.*.user.deleted` and `ward.events.*.machine.deleted`. An event whose handling fails is delivered again until it succeeds.
 - **Webhook.** Add a webhook to the app in ward for `user.deleted` and `machine.deleted`, at `http://<crate>:9100/hooks/ward` on the internal listener, and list its secret in `ward.webhook.secrets`, or in `ward.webhook.app_secrets` for one app. A change of these secrets takes effect without a restart.
@@ -228,7 +265,7 @@ crate user delete APP -yes -config crate.toml           # looks again, and delet
 crate user delete APP ID... [-yes] -config crate.toml   # only these; the flags come after the IDs
 ```
 
-It asks ward about every user and machine that crate has something of, with the app's key in `ward.secret_keys`, and does what the event would have done. It asks ward's HTTP side beside `auth.jwks_url`, when that ends with `/.well-known/jwks.json`, else at `auth.issuer`. bell, till, coffer and mast share [the rules](https://github.com/luminyra/ward/tree/main/sdk#users-deleted-unheard): whoever ward gives no clear answer about is left alone, an ID that ward does not make is skipped, and **do not use `-yes` after ward was restored from a backup** before you compared the lines. It ends with 0 when all was listed or deleted, 1 when somebody was left unsettled, and 2 for a mistake in the arguments or the configuration.
+It asks ward about every user and machine that crate has something of, with the app's [ward key](#apps), and does what the event would have done. It asks ward's HTTP side beside `auth.jwks_url`, when that ends with `/.well-known/jwks.json`, else at `auth.issuer`. bell, till, coffer and mast share [the rules](https://github.com/luminyra/ward/tree/main/sdk#users-deleted-unheard): whoever ward gives no clear answer about is left alone, an ID that ward does not make is skipped, and **do not use `-yes` after ward was restored from a backup** before you compared the lines. It ends with 0 when all was listed or deleted, 1 when somebody was left unsettled, and 2 for a mistake in the arguments or the configuration.
 
 **In quay**, route `FileService` and nothing else. [deploy/quay.toml](deploy/quay.toml) has the whole fragment; these are the routes:
 
@@ -256,6 +293,7 @@ quay checks ward's token and passes the caller on in `Identity-*` headers that i
 
 - **Keep it private.** crate's addresses are what lets someone read a file. The file with the key `K` of the app `A` is the object `A/K`.
 - **The access key** needs to get, put and delete objects of this bucket alone, and to create, list the parts of and abort multipart uploads. On Amazon S3 these are `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListMultipartUploadParts` and `s3:AbortMultipartUpload`, and `s3:ListBucket`, without which a missing object is reported as a refusal.
+- **More than one.** `storage.buckets` lists more buckets of the same service and access key, which a [purpose](#purposes) may use in place of `storage.bucket`, such as one with cheaper storage. Each needs what is said here. crate remembers the bucket of each file. Take none off the list that still has files: they would be out of reach, with `CRATE_STORAGE_UNAVAILABLE`, until it is back. The same goes for another name in `storage.bucket`.
 - **CORS**, for browsers. List every origin of your web apps:
 
   ```json
@@ -300,6 +338,9 @@ gRPC on `grpc.addr` and HTTP/JSON on `http.addr`, from [api/proto/crate/v1](api/
 | `OpenFile`, for admins | `POST /v1/admin/apps/{app_id}/files/{key}:open` |
 | `DeleteFile`, for admins | `POST /v1/admin/apps/{app_id}/files/{key}:delete` |
 | `GetUser`, what one holds and uploaded today | `GET /v1/admin/apps/{app_id}/users/{user_id}` |
+| `CreateApp`; `GetApp`, `UpdateApp`, `DeleteApp`; `SetWardKey` | `POST /v1/admin/apps`; `GET`, `PUT`, `DELETE /v1/admin/apps/{app_id}`; `POST /v1/admin/apps/{app_id}:setWardKey` |
+| `ListAppKeys`, `CreateAppKey`; `RevokeAppKey` | `GET`, `POST /v1/admin/apps/{app_id}/keys`; `DELETE …/keys/{key_id}` |
+| `GetWebhook`, `SaveWebhook`, `DeleteWebhook` | `GET`, `PUT`, `DELETE /v1/admin/apps/{app_id}/webhook` |
 | `ListAuditEvents` | `GET /v1/admin/audit?app_id=&actor_id=&action=&resource_id=&since=&until=&page_size=&page_token=` |
 
 No service takes another's callers. The lists of the first two have the last completed first, up to 200 to a page. Errors carry a `google.rpc.ErrorInfo` with the domain `crate.luminyra.dev` and a reason:
@@ -310,6 +351,7 @@ No service takes another's callers. The lists of the first two have the last com
 | `CRATE_UNKNOWN_PURPOSE` | `INVALID_ARGUMENT` | The app has no such purpose |
 | `CRATE_TYPE_NOT_ALLOWED`, `CRATE_TOO_LARGE` | `INVALID_ARGUMENT` | The purpose does not take the file |
 | `CRATE_PURPOSE_FORBIDDEN` | `PERMISSION_DENIED` | The purpose takes no files from the caller |
+| `CRATE_PURPOSE_CLOSED` | `FAILED_PRECONDITION` | The purpose takes no more files |
 | `CRATE_NOT_YOURS` | `PERMISSION_DENIED` | The file is someone else's |
 | `CRATE_DAILY_LIMIT` | `RESOURCE_EXHAUSTED` | The caller's limit of the day is used up |
 | `CRATE_NOT_UPLOADED` | `FAILED_PRECONDITION` | The storage does not have the announced file, or all of its parts |
@@ -320,6 +362,12 @@ No service takes another's callers. The lists of the first two have the last com
 | `CRATE_FORBIDDEN`, `CRATE_UNKNOWN_APP` | `PERMISSION_DENIED` | The credential is for another service, has no role that allows the call, or is for no app of crate's |
 | `CRATE_UNKNOWN_APP` | `NOT_FOUND` | An operator named an app that crate does not serve |
 | `CRATE_UNAUTHENTICATED` | `UNAUTHENTICATED` | The key is not one of crate's |
+| `CRATE_APP_UNUSABLE` | `UNAVAILABLE` | The [settings](#apps) of the app cannot be read |
+| `CRATE_SETTINGS_CHANGED` | `ABORTED` | Somebody saved the settings meanwhile |
+| `CRATE_APP_EXISTS`, `CRATE_UNKNOWN_KEY`, `CRATE_NO_WEBHOOK` | `ALREADY_EXISTS`, `NOT_FOUND` | crate serves the app already; the app has no such key, or no webhook |
+| `CRATE_APP_IN_USE`, `CRATE_PURPOSE_IN_USE` | `FAILED_PRECONDITION` | See [Apps](#apps) and [Purposes](#purposes) |
+| `CRATE_INTERNAL_ADDRESS` | `INVALID_ARGUMENT` | The address of a webhook is in a network that is not listed |
+| `CRATE_WARD_UNAVAILABLE` | `UNAVAILABLE` | ward did not answer whether it has the app, or whether the key is the app's |
 
 ## Go SDK
 
@@ -341,25 +389,37 @@ See [sdk](sdk).
 
 ## Configuration
 
-Every setting is in [deploy/crate.toml](deploy/crate.toml), and those outside `[[apps]]` can be set with a `CRATE_` variable, or with the file that a `CRATE_…_FILE` variable names; `crate -h` lists them. With `CRATE_CONSUL_KEY`, the configuration comes from Consul. `crate check -config crate.toml` validates it.
+Every setting is in [deploy/crate.toml](deploy/crate.toml), and can also be set with a `CRATE_` variable, or with the file that a `CRATE_…_FILE` variable names; `crate -h` lists them. With `CRATE_CONSUL_KEY`, the configuration comes from Consul. `crate check -config crate.toml` validates it. The apps are [in the database](#apps).
 
 | Section | What it sets |
 |---|---|
-| `apps` | Each app: its `id`, `name`, backend `keys`, `purposes`, `limits` (`daily_uploads`, `daily_bytes`, for each user and machine) and `webhook` (`enabled`, `url`, `secrets`, `events`) |
+| `secrets` | The key that seals [secrets](#secrets) in the database: `key` or `key_file`, `key_id`, `previous` |
 | `auth` | ward's `issuer`, `jwks_url`, `jwks`, `leeway`, and quay's `gateway_secrets` |
-| `ward` | How crate hears of deleted users and machines: `events` or `webhook`; and `secret_keys`, the apps' `sk_` keys at ward by app ID, for `crate user delete` |
-| `storage` | The bucket: `endpoint`, `public_endpoint`, `region`, `bucket`, `access_key_id`, `secret_access_key`, `path_style`, and the `timeout` of crate's own requests |
+| `ward` | How crate hears of deleted users and machines: `events` or `webhook` |
+| `storage` | [The buckets](#the-bucket): `endpoint`, `public_endpoint`, `region`, `bucket`, `buckets`, `access_key_id`, `secret_access_key`, `path_style`, and the `timeout` of crate's own requests |
 | `upload` | `ttl` (`15m`) of an address, `single_up_to` (64 MiB), `part_size` (16 MiB) and `complete_within` (`24h`) |
 | `download` | `lifetime` (`1h`) and `window` (`1h`) |
 | `imgproxy` | `url`, `key` and `salt`; off without a `url` |
-| `console` | The API of [the console](#the-console), off until `app` names its ward app: `admin_roles`, `viewer_roles`, `cors_origins` and `audit_retention` (`8760h`; `0s` keeps the audit log for good) |
+| `console` | The API of [the console](#the-console), off until `app` names its ward app: `admin_roles`, `settings_roles`, `viewer_roles`, `cors_origins` and `audit_retention` (`8760h`; `0s` keeps the audit log for good) |
 | `clean_up` | `interval` (`30s`) and `batch` (`100`) |
-| `database`, `nats`, `events`, `webhooks` | Storage and events, as in [bell](https://github.com/luminyra/bell) |
+| `database`, `nats`, `events` | Storage and events, as in [bell](https://github.com/luminyra/bell) |
+| `webhooks` | `allow_networks`: the internal networks that webhooks may be in; how long they are tried |
 | `http`, `grpc`, `internal`, `log`, `telemetry`, `lifecycle` | Listeners, observability through [obs](https://github.com/luminyra/obs), and shutdown |
 | `discovery` | Registers crate's gRPC `address` in Consul as `crate` while it is ready, and finds ward for `auth.jwks_url`, through [disc](https://github.com/luminyra/disc) |
 | `identity` | crate's identity among the platform's services ([seal/workload](https://github.com/luminyra/seal/tree/main/workload)): both listeners serve mutual TLS as `spiffe://<trust_domain>/crate`, and crate reads ward's keys with its certificate |
 
 crate reads the configuration again on `SIGHUP`, and when the Consul key changes. The secrets of `ward.webhook` take effect at once; a change of anything else is logged and waits for a restart. A configuration that is not valid is logged and ignored.
+
+### Moving apps out of the file
+
+Up to v0.1.0 the apps were in the configuration file, as `[[apps]]`, which crate no longer takes. Write the new file, without `[[apps]]`, `ward.secret_keys` and `webhooks.allow_private_networks` and with `[secrets]`, and move them once, into a new database:
+
+```sh
+crate import old.toml -config crate.toml        # Says what it would move, and changes nothing
+crate import old.toml -yes -config crate.toml   # Moves it, all or nothing
+```
+
+The keys of backends go on working. Names stay behind, since crate shows what ward calls an app.
 
 There is one kind of key. Whatever a backend may do with files, every backend of the app may do; run separate ward apps if that is too much.
 

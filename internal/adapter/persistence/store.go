@@ -36,6 +36,7 @@ type filePO struct {
 	Status      string       `db:"status"`
 	PartSize    int64        `db:"part_size"`
 	UploadID    string       `db:"upload_id"`
+	Bucket      string       `db:"bucket"`
 	CreatedAt   time.Time    `db:"created_at"`
 	UploadUntil time.Time    `db:"upload_until"`
 	CompletedAt sql.NullTime `db:"completed_at"`
@@ -44,12 +45,12 @@ type filePO struct {
 	Version     int64        `db:"version"`
 }
 
-const fileColumns = "app_id, key, uploader, purpose, name, content_type, size, sha256, status, part_size, upload_id, created_at, upload_until, completed_at, expires_at, deleted_at, version"
+const fileColumns = "app_id, key, uploader, purpose, name, content_type, size, sha256, status, part_size, upload_id, bucket, created_at, upload_until, completed_at, expires_at, deleted_at, version"
 
 func (po filePO) state() file.State {
 	return file.State{
 		App: po.App, Key: po.Key, Uploader: po.Uploader, Purpose: po.Purpose, Name: po.Name, ContentType: po.ContentType,
-		Size: po.Size, SHA256: po.SHA256, Status: file.Status(po.Status), PartSize: po.PartSize, UploadID: po.UploadID,
+		Size: po.Size, SHA256: po.SHA256, Status: file.Status(po.Status), PartSize: po.PartSize, UploadID: po.UploadID, Bucket: po.Bucket,
 		CreatedAt: po.CreatedAt.UTC(), UploadUntil: po.UploadUntil.UTC(),
 		CompletedAt: timeOf(po.CompletedAt), ExpiresAt: timeOf(po.ExpiresAt), DeletedAt: timeOf(po.DeletedAt),
 	}
@@ -89,9 +90,10 @@ func (s *Store) Save(ctx context.Context, f *file.File) error {
 	if f.Version() == 0 {
 		// Keys are random, so one that exists is not a race but a fault.
 		query = `INSERT INTO files (` + fileColumns + `, due_at) VALUES (@app, @key, @uploader, @purpose, @name, @type, @size, @sha256, @status,
-			@part_size, @upload_id, @created, @until, @completed, @expires, @deleted, @next, @due)`
+			@part_size, @upload_id, @bucket, @created, @until, @completed, @expires, @deleted, @next, @due)`
 		args["uploader"], args["purpose"], args["name"], args["type"] = st.Uploader, st.Purpose, st.Name, st.ContentType
 		args["size"], args["sha256"], args["part_size"] = st.Size, st.SHA256, st.PartSize
+		args["bucket"] = st.Bucket
 		args["created"], args["until"] = st.CreatedAt, st.UploadUntil
 	} else {
 		args["version"] = f.Version()

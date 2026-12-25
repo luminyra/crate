@@ -20,13 +20,12 @@ const MaxBatch = 100
 type Service struct {
 	Store   Store
 	Storage Storage
-	// Variants signs the variants of images. Nil without an imgproxy, when no
-	// purpose has variants.
+	// Variants signs the variants of images. Nil without an imgproxy, when
+	// there are none.
 	Variants Variants
 	Meter    Meter
-	// Apps are the apps crate serves, by ID.
-	Apps  map[string]App
-	Rules file.Rules
+	Apps     Apps
+	Rules    file.Rules
 	// AddressTTL is how long the address of a part works.
 	AddressTTL time.Duration
 	// Layers are the outermost layers of every use case, such as otelwrit's

@@ -20,9 +20,6 @@ import (
 	"github.com/luminyra/veto"
 )
 
-// MaxSide is the largest width or height of a variant, in pixels.
-const MaxSide = 8192
-
 // MinSecret is the fewest bytes of a key or a salt.
 const MinSecret = 16
 
@@ -58,56 +55,9 @@ func (c Config) Validate() error {
 	return p.Err()
 }
 
-// Variant says how a variant is made of an image.
-type Variant struct {
-	// Resize is fit, which keeps the whole image within Width and Height, or
-	// fill, which covers them and cuts off the rest around the center. An
-	// image is never enlarged.
-	Resize string `toml:"resize"`
-	// Width and Height are in pixels. For fit, one of them may be zero.
-	Width  int `toml:"width"`
-	Height int `toml:"height"`
-	// Format is webp, avif, jpg or png.
-	Format string `toml:"format"`
-	// Quality is 1 to 100, or zero for imgproxy's own.
-	Quality int `toml:"quality"`
-}
-
-// Validate reports every malformed setting.
-func (v Variant) Validate() error {
-	var p veto.Collector
-	if v.Width < 0 || v.Width > MaxSide {
-		p.Addf("width", "must be 0 to %d", MaxSide)
-	}
-	if v.Height < 0 || v.Height > MaxSide {
-		p.Addf("height", "must be 0 to %d", MaxSide)
-	}
-	switch v.Resize {
-	case "fit":
-		if v.Width == 0 && v.Height == 0 {
-			p.Addf("width", "must be set, or height")
-		}
-	case "fill":
-		if v.Width == 0 || v.Height == 0 {
-			p.Addf("width", "must be set, and height, to fill them")
-		}
-	default:
-		p.Addf("resize", "must be fit or fill")
-	}
-	switch v.Format {
-	case "webp", "avif", "jpg", "png":
-	default:
-		p.Addf("format", "must be webp, avif, jpg or png")
-	}
-	if v.Quality < 0 || v.Quality > 100 {
-		p.Addf("quality", "must be 1 to 100, or 0 for imgproxy's own")
-	}
-	return p.Err()
-}
-
 // options returns the processing options of v. Metadata, such as where a photo
 // was taken, is always left out.
-func (v Variant) options() string {
+func options(v file.Variant) string {
 	o := "/rs:" + v.Resize + ":" + strconv.Itoa(v.Width) + ":" + strconv.Itoa(v.Height)
 	if v.Quality > 0 {
 		o += "/q:" + strconv.Itoa(v.Quality)
@@ -115,22 +65,16 @@ func (v Variant) options() string {
 	return o + "/sm:1"
 }
 
-// Name identifies a variant of a purpose of an app.
-type Name struct{ App, Purpose, Variant string }
-
 // Signer signs the addresses of variants.
 type Signer struct {
 	base      string
 	key, salt []byte
-	bucket    string
-	variants  map[Name]Variant
 }
 
 var _ files.Variants = (*Signer)(nil)
 
-// New returns a signer of variants of the images in bucket, for the imgproxy of
-// cfg.
-func New(cfg Config, bucket string, variants map[Name]Variant) (*Signer, error) {
+// New returns a signer for the imgproxy of cfg.
+func New(cfg Config) (*Signer, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -142,15 +86,15 @@ func New(cfg Config, bucket string, variants map[Name]Variant) (*Signer, error) 
 	if err != nil {
 		return nil, fmt.Errorf("salt: %w", err)
 	}
-	return &Signer{base: strings.TrimSuffix(cfg.URL, "/"), key: key, salt: salt, bucket: bucket, variants: variants}, nil
+	return &Signer{base: strings.TrimSuffix(cfg.URL, "/"), key: key, salt: salt}, nil
 }
 
-// Address returns where the variant name of the image st is, until expires.
-// imgproxy reads the image from s3://<bucket>/<app>/<key>.
-func (s *Signer) Address(st file.State, name string, expires time.Time) string {
-	v := s.variants[Name{st.App, st.Purpose, name}]
-	source := base64.RawURLEncoding.EncodeToString([]byte("s3://" + s.bucket + "/" + st.String()))
-	path := v.options() + "/exp:" + strconv.FormatInt(expires.Unix(), 10) + "/" + source + "." + v.Format
+// Address returns where the variant v of the image st is, until expires.
+// imgproxy reads the image from s3://<bucket>/<app>/<key>, and so needs to reach
+// every bucket.
+func (s *Signer) Address(st file.State, v file.Variant, expires time.Time) string {
+	source := base64.RawURLEncoding.EncodeToString([]byte("s3://" + st.Bucket + "/" + st.String()))
+	path := options(v) + "/exp:" + strconv.FormatInt(expires.Unix(), 10) + "/" + source + "." + v.Format
 	return s.base + "/" + s.sign(path) + path
 }
 

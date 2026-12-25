@@ -1,55 +1,21 @@
 # crate's configuration for deploy/compose.yaml. dev.sh copies it to
-# crate.local.toml with fresh secrets; fill in the app, then run make dev. Every
-# setting outside [[apps]] can also be set with a CRATE_ variable, such as
+# crate.local.toml with fresh secrets; name the ward app of the console in it,
+# then run make dev. The apps that crate serves, their keys, purposes, limits and
+# webhooks are not here: they are in the database, and set up through the
+# operators' API. Every setting can also be set with a CRATE_ variable, such as
 # CRATE_DATABASE_PASSWORD, or read from the file that CRATE_DATABASE_PASSWORD_FILE
 # names; crate -h lists them all.
 
-# The ward apps crate serves, one [[apps]] table each. Files, keys, limits and
-# events of one never reach another.
-[[apps]]
-id = ""
-# What the console calls it; its ID without a name.
-name = ""
-# The crate_sk_ keys the app's backends call crate with; crate key makes one.
-keys = []
-# What each user and machine may upload in a day, which starts at midnight UTC.
-# An upload counts when it is allowed, completed or not. Backends have no limit.
-limits = { daily_uploads = 300, daily_bytes = 1073741824 }
-# Where the app's events are posted, sent to and checked only when enabled;
-# without events, all of them:
-#   webhook = { enabled = true, url = "https://shop.example.com/hooks/crate", secrets = ["whsec_..."], events = ["file.deleted"] }
-
-# What the app takes files for. An upload names one of these; crate knows
-# nothing of what they mean.
-[[apps.purposes]]
-name = "avatar"
-# Who may upload: users, machines, or backend for neither. The app's backend
-# always may.
-uploaders = ["users"]
-# app: every signed-in caller of the app who holds a file's key may read it.
-# backend: only the backend gets its address, and gives it to whom it likes. The
-# uploader always may read it.
-downloads = "app"
-# The content types taken, with the largest size of each in bytes. Types whose
-# files can run script in a browser, such as image/svg+xml and text/html, are
-# refused at start.
-types = { "image/jpeg" = 10485760, "image/png" = 10485760, "image/webp" = 10485760 }
-# Smaller versions that clients may ask for by name, with [imgproxy]. resize is
-# fill, which covers width x height and cuts off the rest, or fit, which keeps
-# the whole image within them, one of which may be 0. format is webp, avif, jpg or
-# png:
-#   variants = { thumb = { resize = "fill", width = 200, height = 200, format = "webp", quality = 80 } }
-
-[[apps.purposes]]
-name = "document"
-uploaders = ["users"]
-downloads = "backend"
-types = { "application/pdf" = 1073741824 }
-# keep: the files stay when ward deletes the user or machine that uploaded them,
-# as a company's documents do. delete is the default.
-on_uploader_deleted = "keep"
-# Optional: files are deleted this long after they were completed.
-#   retention = "8760h"
+# The key that seals the secrets of webhooks, and the apps' ward keys, in the
+# database: 32 bytes in base64, which crate keygen prints. Keep a copy apart from
+# the database's backups; without it those secrets must be entered again.
+[secrets]
+key = ""
+# key_file = "/run/secrets/crate-key"   # instead of key
+# To move to a new key, set it as key with another key_id, list the one before
+# here, and restart: crate seals everything with the new one at its start.
+key_id = "1"
+# previous = { "1" = "..." }
 
 [auth]
 issuer = "http://localhost:8081"
@@ -99,6 +65,10 @@ endpoint = "http://storage:8333"
 public_endpoint = "http://localhost:8333"
 region = "us-east-1"
 bucket = "files"
+# More buckets of the same service and access key, which a purpose may use in
+# place of bucket. Files stay where they were uploaded to, so take none away that
+# still has some:
+#   buckets = ["archive"]
 access_key_id = "crate"
 secret_access_key = "set-by-dev-sh"
 path_style = true
@@ -121,7 +91,7 @@ lifetime = "1h"
 # A file keeps the same address for this long, so that it can be cached.
 window = "1h"
 
-# The imgproxy that makes the variants of images, which reads the bucket itself.
+# The imgproxy that makes the variants of images, which reads the buckets itself.
 # url is where clients reach it, and key and salt are its IMGPROXY_KEY and
 # IMGPROXY_SALT. Without url there are no variants.
 [imgproxy]
@@ -130,12 +100,13 @@ key = ""
 salt = ""
 
 # The API of a web console, for the people who operate crate. Off until app names
-# the ward app that they sign in to, which must not be one of [[apps]]. Give
-# operators one of these roles in it.
+# the ward app that they sign in to, which cannot be one that crate serves.
+# Give operators one of these roles in it.
 [console]
 app = ""
-admin_roles = ["crate.admin"]    # may also open and delete files
-viewer_roles = ["crate.viewer"]  # may see what crate knows of files
+admin_roles = ["crate.admin"]        # may also open and delete files
+settings_roles = ["crate.settings"]  # may also change apps and make their keys
+viewer_roles = ["crate.viewer"]      # may see what crate knows of files
 # The origins that the console is served from, such as
 # "https://console.example.com".
 cors_origins = []
@@ -159,8 +130,9 @@ url = "nats://nats:4222"
 [webhooks]
 lifetime = "72h"
 timeout = "10s"
-# Lets the apps' webhook URLs reach private addresses.
-allow_private_networks = false
+# Webhooks call only public addresses, unless they are in one of these networks,
+# such as that of an app beside crate.
+allow_networks = []
 
 [http]
 addr = ":8080"

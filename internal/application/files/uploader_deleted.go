@@ -2,6 +2,7 @@ package files
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/luminyra/crate/internal/domain/file"
@@ -21,9 +22,16 @@ const openBatch = 200
 // the event to be delivered again, which goes on with what is left.
 func (h uploaderDeleted) Handle(ctx context.Context, c UploaderDeleted) (struct{}, error) {
 	s := h.s
-	app, ok := s.Apps[c.App]
-	if !ok || !file.ValidUploader(c.Uploader) || c.Uploader == file.Backend {
+	if !file.ValidUploader(c.Uploader) || c.Uploader == file.Backend {
 		return struct{}{}, nil
+	}
+	app, err := s.Apps.App(c.App)
+	if errors.Is(err, file.ErrUnknownApp) {
+		return struct{}{}, nil
+	}
+	if err != nil {
+		// Which files stay is not known now. The event comes again.
+		return struct{}{}, err
 	}
 	if err := s.Store.Close(ctx, c.App, c.Uploader, s.now()); err != nil {
 		return struct{}{}, err

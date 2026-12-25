@@ -95,5 +95,5 @@ func (s *Service) clear(ctx context.Context, st file.State) error {
 			return err
 		}
 	}
-	return s.Storage.Remove(ctx, st.ID)
+	return s.Storage.Remove(ctx, st)
 }

@@ -7,28 +7,27 @@ package rpc
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 
 	"github.com/luminyra/crate/internal/application/files"
+	"github.com/luminyra/crate/internal/application/settings"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/trans"
 	"github.com/luminyra/trans/rpc/mw"
 	ward "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/ward/sdk/apps"
 )
 
 // ErrorDomain qualifies crate's error reasons.
 const ErrorDomain trans.Domain = "crate.luminyra.dev"
 
-// KeyPrefix starts every key of an app's backends.
-const KeyPrefix = "crate_sk_"
-
 var (
 	errNoApp      = ErrorDomain.Error(trans.PermissionDenied, "CRATE_UNKNOWN_APP", "The token is for no app that crate serves.")
+	errUnusable   = ErrorDomain.Error(trans.Unavailable, "CRATE_APP_UNUSABLE", "The settings of the app cannot be read, so crate cannot serve it now. Try again later.")
 	errNotBackend = ErrorDomain.Error(trans.PermissionDenied, "CRATE_FORBIDDEN", "Only an app's backend, with one of its keys, may do that.")
 	errBackend    = ErrorDomain.Error(trans.PermissionDenied, "CRATE_FORBIDDEN", "An app's backend calls BackendService.")
 	errSubject    = ErrorDomain.Error(trans.PermissionDenied, "CRATE_FORBIDDEN", "The caller's ID cannot own files.")
@@ -52,57 +51,79 @@ var ToPublic = ErrorDomain.MapCodes(map[string]trans.Code{
 	"CRATE_NOT_YOURS":           trans.PermissionDenied,
 	"CRATE_UPLOADER_DELETED":    trans.FailedPrecondition,
 	"CRATE_STORAGE_UNAVAILABLE": trans.Unavailable,
+	"CRATE_PURPOSE_CLOSED":      trans.FailedPrecondition,
+	"CRATE_UNKNOWN_KEY":         trans.NotFound,
+	"CRATE_NO_WEBHOOK":          trans.NotFound,
+	"CRATE_APP_EXISTS":          trans.AlreadyExists,
+	"CRATE_APP_IN_USE":          trans.FailedPrecondition,
+	"CRATE_PURPOSE_IN_USE":      trans.FailedPrecondition,
+	"CRATE_APP_UNUSABLE":        trans.Unavailable,
+	"CRATE_SETTINGS_CHANGED":    trans.Aborted,
+	"CRATE_WARD_UNAVAILABLE":    trans.Unavailable,
+	"CRATE_INTERNAL_ADDRESS":    trans.InvalidArgument,
 })
 
 // ForwardHeaders are the headers that the HTTP gateway passes on to the RPCs: a
 // gateway's signed identity.
 var ForwardHeaders = slices.Clone(ward.GatewayHeaders)
 
+// Apps are the apps that crate serves at the moment, as *live.Settings.
+type Apps interface {
+	// Serve returns nil when crate serves an app now, file.ErrAppUnusable when it
+	// cannot, and file.ErrUnknownApp when it does not.
+	Serve(app string) error
+	// Key returns the app whose key has the digest that settings.Digest makes.
+	Key(digest string) (app string, ok bool)
+}
+
+// Verifier checks the access tokens of the apps that crate serves, or the
+// Identity-* headers that a gateway signed, as *apps.Verifier of ward's SDK.
+type Verifier interface {
+	Authenticate(ctx context.Context, authorization string) (context.Context, error)
+}
+
 // Auth authenticates calls: an app's backend by one of the app's keys, and a
 // user or machine by ward's access token, or by the Identity-* headers that a
 // gateway signed, when the verifier has gateway secrets.
 type Auth struct {
-	apps     []string
-	verifier *ward.Verifier
-	// hashes are those of the keys, by which the app is found.
-	hashes map[[sha256.Size]byte]string
-}
-
-// NewAuth returns an Auth that knows the keys of each app.
-func NewAuth(keys map[string][]string, verifier *ward.Verifier) *Auth {
-	a := &Auth{verifier: verifier, hashes: map[[sha256.Size]byte]string{}}
-	for app, list := range keys {
-		a.apps = append(a.apps, app)
-		for _, k := range list {
-			a.hashes[sha256.Sum256([]byte(k))] = app
-		}
-	}
-	return a
+	Apps     Apps
+	Verifier Verifier
 }
 
 type backendKey struct{}
 
-// app returns the app of a key, comparing hashes in constant time.
-func (a *Auth) app(key string) (string, bool) {
-	sum := sha256.Sum256([]byte(key))
-	for h, app := range a.hashes {
-		if subtle.ConstantTimeCompare(h[:], sum[:]) == 1 {
-			return app, true
-		}
+// serve returns why crate does not serve an app now, as callers are told.
+func (a *Auth) serve(app string) error {
+	err := a.Apps.Serve(app)
+	switch {
+	case errors.Is(err, file.ErrUnknownApp):
+		return errNoApp
+	case errors.Is(err, file.ErrAppUnusable):
+		return errUnusable
 	}
-	return "", false
+	return err
 }
 
 // Authenticate fits mw.Authenticate.
 func (a *Auth) Authenticate(ctx context.Context, authorization string) (context.Context, error) {
-	if key, ok := strings.CutPrefix(authorization, "Bearer "); ok && strings.HasPrefix(key, KeyPrefix) {
-		app, ok := a.app(key)
-		if !ok {
-			return ctx, errUnknownKey
+	scheme, key, _ := strings.Cut(authorization, " ")
+	if !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(key, settings.KeyPrefix) {
+		ctx, err := a.Verifier.Authenticate(ctx, authorization)
+		if errors.Is(err, apps.ErrNoApps) {
+			err = errNoApp
 		}
-		return context.WithValue(ctx, backendKey{}, app), nil
+		return ctx, err
 	}
-	return a.verifier.Authenticate(ctx, authorization)
+	// The digest of a random key tells nothing of the key, so that looking it up
+	// needs no constant time.
+	app, ok := a.Apps.Key(settings.Digest(key))
+	if !ok {
+		return ctx, errUnknownKey
+	}
+	if err := a.serve(app); err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, backendKey{}, app), nil
 }
 
 // Authorize fits mw.Authorize. Which service a backend or a user may call, the
@@ -129,8 +150,11 @@ func (a *Auth) Caller(ctx context.Context) (files.Caller, error) {
 		return files.Caller{}, errBackend
 	}
 	id, ok := ward.FromContext(ctx)
-	if !ok || !slices.Contains(a.apps, id.AppID) {
+	if !ok {
 		return files.Caller{}, errNoApp
+	}
+	if err := a.serve(id.AppID); err != nil {
+		return files.Caller{}, err
 	}
 	if !file.ValidUploader(id.UserID) || id.UserID == file.Backend {
 		return files.Caller{}, errSubject

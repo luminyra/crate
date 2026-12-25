@@ -1,5 +1,58 @@
--- crate's schema. Until 1.0 this file changes in place; the CHANGELOG has the
--- SQL that moves an existing database.
+-- crate's schema. Until 1.0 this file changes in place.
+
+-- The apps of ward that crate serves. What ward calls an app is asked of ward,
+-- not kept here. settings is a JSON object of the app's purposes and limits.
+-- ward_key is one of the app's secret keys at ward, sealed with the key of
+-- crate's [secrets] and bound to the app, and ward_key_hint its end. revision is
+-- that of settings_revision when the row was changed last, here and below.
+CREATE TABLE apps (
+	app_id        TEXT        PRIMARY KEY,
+	enabled       BOOLEAN     NOT NULL,
+	settings      JSONB       NOT NULL,
+	ward_key      TEXT        NOT NULL DEFAULT '',
+	ward_key_hint TEXT        NOT NULL DEFAULT '',
+	revision      BIGINT      NOT NULL,
+	created_at    TIMESTAMPTZ NOT NULL,
+	updated_at    TIMESTAMPTZ NOT NULL
+);
+
+-- The crate_sk_ keys of the apps' backends, of which only the SHA-256 is kept,
+-- in hex, and the end, to tell them apart.
+CREATE TABLE app_keys (
+	id         TEXT        PRIMARY KEY,
+	app_id     TEXT        NOT NULL REFERENCES apps (app_id) ON DELETE CASCADE,
+	name       TEXT        NOT NULL,
+	digest     TEXT        NOT NULL UNIQUE,
+	hint       TEXT        NOT NULL,
+	created_at TIMESTAMPTZ NOT NULL,
+	created_by TEXT        NOT NULL DEFAULT ''
+);
+
+CREATE INDEX app_keys_app ON app_keys (app_id, created_at, id);
+
+-- Where the events of an app go. settings is a JSON object of the names and
+-- values that are no secret. secrets is one of those that are, sealed with the
+-- key of crate's [secrets] and bound to the app, the revision and settings, so
+-- that it opens in no other row and beside no other settings. hints says of each
+-- by name what may be shown of it, such as its end.
+CREATE TABLE app_webhooks (
+	app_id     TEXT        PRIMARY KEY REFERENCES apps (app_id) ON DELETE CASCADE,
+	enabled    BOOLEAN     NOT NULL,
+	settings   JSONB       NOT NULL,
+	secrets    TEXT        NOT NULL DEFAULT '',
+	hints      JSONB       NOT NULL DEFAULT '{}',
+	revision   BIGINT      NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL
+);
+
+-- One row, which every change of the three tables above counts up, so that the
+-- replicas see that there is one. Its lock lets one change at a time happen.
+CREATE TABLE settings_revision (
+	id       BOOLEAN PRIMARY KEY DEFAULT true CHECK (id),
+	revision BIGINT  NOT NULL
+);
+
+INSERT INTO settings_revision (revision) VALUES (1);
 
 -- What is known of each file. The file itself is in the storage, at
 -- <app_id>/<key>. A row goes once its file is deleted and can no longer come
@@ -18,6 +71,8 @@ CREATE TABLE files (
 	-- it once it was started. Zero and empty for a file sent with one request.
 	part_size    BIGINT      NOT NULL DEFAULT 0,
 	upload_id    TEXT        NOT NULL DEFAULT '',
+	-- The bucket that holds it, whatever its purpose uses since.
+	bucket       TEXT        NOT NULL,
 	created_at   TIMESTAMPTZ NOT NULL,
 	upload_until TIMESTAMPTZ NOT NULL,
 	completed_at TIMESTAMPTZ NULL,

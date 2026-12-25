@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -72,9 +73,22 @@ func (c *counts) Deleted(_ context.Context, s file.State, r file.Reason) {
 // variants is a Variants that names what it was asked for.
 type variants struct{}
 
-func (variants) Address(s file.State, name string, expires time.Time) string {
-	return fmt.Sprintf("%s/%s?%d", s.Key, name, expires.Unix())
+func (variants) Address(s file.State, v file.Variant, expires time.Time) string {
+	return fmt.Sprintf("%s/%s?%d", s.Key, v.Name, expires.Unix())
 }
+
+// served are the rules of apps by ID.
+type served map[string]files.App
+
+func (s served) App(id string) (files.App, error) {
+	app, ok := s[id]
+	if !ok {
+		return app, file.ErrUnknownApp
+	}
+	return app, nil
+}
+
+func (s served) IDs() []string { return slices.Sorted(maps.Keys(s)) }
 
 // fixture is the use cases of two apps over PostgreSQL and an S3 server in the
 // process, with a clock of its own that runs on.
@@ -103,18 +117,18 @@ func setUp(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	events := &outbound.Events{Queue: queue, Accepts: func(string, event.Type) bool { return true }}
-	images := map[string]int64{"image/png": 20 * mib}
+	images, bucket := map[string]int64{"image/png": 20 * mib}, f.s3.Config().Bucket
 	app := files.App{
 		Limits: file.Limits{Uploads: 100, Bytes: 200 * mib},
 		Purposes: map[string]file.Purpose{
-			"photo":  {Name: "photo", Uploaders: file.Uploaders{Users: true, Machines: true}, Downloads: file.ToApp, Types: images, Variants: []string{"thumb"}},
-			"secret": {Name: "secret", Uploaders: file.Uploaders{Users: true}, Downloads: file.ToBackend, Types: images},
-			"report": {Name: "report", Downloads: file.ToBackend, Types: map[string]int64{"application/pdf": mib}, KeepDeleted: true},
-			"draft":  {Name: "draft", Uploaders: file.Uploaders{Users: true}, Downloads: file.ToApp, Types: images, Retention: 48 * time.Hour},
+			"photo":  {Name: "photo", Bucket: bucket, Uploaders: file.Uploaders{Users: true, Machines: true}, Downloads: file.ToApp, Types: images, Variants: []file.Variant{{Name: "thumb"}}},
+			"secret": {Name: "secret", Bucket: bucket, Uploaders: file.Uploaders{Users: true}, Downloads: file.ToBackend, Types: images},
+			"report": {Name: "report", Bucket: bucket, Downloads: file.ToBackend, Types: map[string]int64{"application/pdf": mib}, KeepDeleted: true},
+			"draft":  {Name: "draft", Bucket: bucket, Uploaders: file.Uploaders{Users: true}, Downloads: file.ToApp, Types: images, Retention: 48 * time.Hour},
 		},
 	}
 	f.s = &files.Service{
-		Store: persistence.New(f.db), Storage: st, Variants: variants{}, Meter: f.meter, Apps: map[string]files.App{"shop": app, "blog": app},
+		Store: persistence.New(f.db), Storage: st, Variants: variants{}, Meter: f.meter, Apps: served{"shop": app, "blog": app},
 		Rules:      file.Rules{SingleUpTo: single, PartSize: part, CompleteWithin: 24 * time.Hour},
 		AddressTTL: 15 * time.Minute, Commit: events.Commit(f.db, nil), Now: f.now, Logger: slog.New(slog.DiscardHandler),
 	}
@@ -344,7 +358,7 @@ func TestRefusals(t *testing.T) {
 		want error
 	}{
 		"unknown purpose":  {files.CreateUpload{Caller: user("shop", "u"), Purpose: "x"}, file.ErrUnknownPurpose},
-		"unknown app":      {files.CreateUpload{Caller: user("other", "u"), Purpose: "photo"}, file.ErrUnknownPurpose},
+		"unknown app":      {files.CreateUpload{Caller: user("other", "u"), Purpose: "photo"}, file.ErrUnknownApp},
 		"machine":          {files.CreateUpload{Caller: machine, Purpose: "secret"}, file.ErrPurposeForbidden},
 		"backend only":     {files.CreateUpload{Caller: user("shop", "u"), Purpose: "report"}, file.ErrPurposeForbidden},
 		"type":             {files.CreateUpload{Caller: user("shop", "u"), Purpose: "photo", ContentType: "application/pdf", Size: 1}, file.ErrTypeNotAllowed},
@@ -395,9 +409,9 @@ func TestRefusals(t *testing.T) {
 // over midnight, and the backend's do not count.
 func TestDailyLimits(t *testing.T) {
 	f, ctx := setUp(t), t.Context()
-	app := f.s.Apps["shop"]
+	app := f.s.Apps.(served)["shop"]
 	app.Limits = file.Limits{Uploads: 5, Bytes: 1000}
-	f.s.Apps["shop"] = app
+	f.s.Apps.(served)["shop"] = app
 	race := func(c files.Caller, n int, size int64) (allowed int) {
 		var ok atomic.Int64
 		var wg sync.WaitGroup
@@ -639,7 +653,7 @@ func TestUploaderDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := f.upload(ada, "draft", 5)
-	delete(f.s.Apps["shop"].Purposes, "draft") // both apps share the map
+	delete(f.s.Apps.(served)["shop"].Purposes, "draft") // both apps share the map
 	other, bobs := f.upload(user("blog", "ada"), "photo", 3), f.upload(user("shop", "bob"), "photo", 3)
 
 	for range 2 { // an event may come twice
@@ -748,7 +762,7 @@ func TestDownloadAccess(t *testing.T) {
 		}
 	}
 	photo := f.upload(ada, "photo", 3)
-	delete(f.s.Apps["shop"].Purposes, "photo")
+	delete(f.s.Apps.(served)["shop"].Purposes, "photo")
 	if found, err := f.s.Downloads(ctx, bob, []string{photo.Key}, nil); err != nil || len(found) != 0 {
 		t.Errorf("a purpose no longer configured is open: %+v, %v", found, err)
 	}

@@ -61,7 +61,7 @@ func (s *Service) arrived(ctx context.Context, st file.State) error {
 			return err
 		}
 	}
-	o, err := s.Storage.Head(ctx, st.ID)
+	o, err := s.Storage.Head(ctx, st)
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,11 @@ func (h recordCompletionHandler) Handle(ctx context.Context, c recordCompletion)
 	if err != nil {
 		return recorded{}, err
 	}
-	changed, err := f.Complete(s.Apps[c.App].Purposes[f.State().Purpose].Retention, s.now())
+	app, err := s.Apps.App(c.App)
+	if err != nil {
+		return recorded{}, err
+	}
+	changed, err := f.Complete(app.Purposes[f.State().Purpose].Retention, s.now())
 	if err != nil || !changed {
 		return recorded{file: f.State()}, err
 	}

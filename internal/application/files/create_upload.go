@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/luminyra/crate/internal/domain/file"
@@ -95,7 +96,11 @@ type admitUpload CreateUpload
 type admitUploadHandler struct{ s *Service }
 
 func (h admitUploadHandler) Handle(ctx context.Context, c admitUpload) (file.State, error) {
-	s, app := h.s, h.s.Apps[c.App]
+	s := h.s
+	app, err := s.Apps.App(c.App)
+	if err != nil {
+		return file.State{}, err
+	}
 	p, ok := app.Purposes[c.Purpose]
 	if !ok {
 		return file.State{}, file.ErrUnknownPurpose
@@ -109,6 +114,9 @@ func (h admitUploadHandler) Handle(ctx context.Context, c admitUpload) (file.Sta
 		}
 	case c.Machine && !p.Uploaders.Machines, !c.Machine && !p.Uploaders.Users:
 		return file.State{}, file.ErrPurposeForbidden
+	}
+	if !p.Closed && !s.Storage.Has(p.Bucket) {
+		return file.State{}, fmt.Errorf("%w: the bucket %q of the purpose %s is not in the configuration", file.ErrUnavailable, p.Bucket, p.Name)
 	}
 	now := s.now()
 	f, err := file.NewUpload(file.Spec{

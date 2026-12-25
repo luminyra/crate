@@ -5,8 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"maps"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +12,7 @@ import (
 	adminv1 "github.com/luminyra/crate/api/gen/go/crate/admin/v1"
 	"github.com/luminyra/crate/internal/application/console"
 	"github.com/luminyra/crate/internal/application/files"
+	"github.com/luminyra/crate/internal/application/settings"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/wake"
 	ward "github.com/luminyra/ward/sdk"
@@ -26,53 +25,31 @@ type Admin struct {
 	adminv1.UnimplementedAdminServiceServer
 	Console *console.Service
 	Files   *files.Service
+	// Settings is what operators set crate up with, and Live says what of that
+	// is in use.
+	Settings *settings.Service
+	Live     InUse
 }
 
 // GetOperator returns who is calling.
 func (s *Admin) GetOperator(ctx context.Context, _ *adminv1.GetOperatorRequest) (*adminv1.Operator, error) {
 	op := operatorOf(ctx)
-	return &adminv1.Operator{UserId: op.ID, Name: op.Name, Admin: op.Admin}, nil
+	return &adminv1.Operator{UserId: op.ID, Name: op.Name, Admin: op.Admin, Settings: op.Settings}, nil
 }
 
 var downloads = map[file.Access]adminv1.Downloads{
 	file.ToApp: adminv1.Downloads_DOWNLOADS_APP, file.ToBackend: adminv1.Downloads_DOWNLOADS_BACKEND,
 }
 
-// ListApps lists the apps as they are configured.
-func (s *Admin) ListApps(context.Context, *adminv1.ListAppsRequest) (*adminv1.ListAppsResponse, error) {
-	out := &adminv1.ListAppsResponse{}
-	for _, a := range s.Console.Apps {
-		app := &adminv1.App{AppId: a.ID, Name: a.Name, Limits: limitsOf(a.Limits), WebhookHost: a.WebhookHost}
-		for _, p := range a.Purposes {
-			x := &adminv1.Purpose{
-				Name: p.Name, Downloads: downloads[p.Downloads], RetentionSeconds: int64(p.Retention / time.Second), KeepDeleted: p.KeepDeleted,
-				Variants: variantsOf(p.Made),
-			}
-			if p.Uploaders.Users {
-				x.Uploaders = append(x.Uploaders, "users")
-			}
-			if p.Uploaders.Machines {
-				x.Uploaders = append(x.Uploaders, "machines")
-			}
-			for _, t := range slices.Sorted(maps.Keys(p.Types)) {
-				x.Types = append(x.Types, &adminv1.TypeLimit{ContentType: t, MaxSize: p.Types[t]})
-			}
-			app.Purposes = append(app.Purposes, x)
-		}
-		out.Apps = append(out.Apps, app)
-	}
-	return out, nil
-}
-
 func limitsOf(l file.Limits) *adminv1.Limits {
 	return &adminv1.Limits{DailyUploads: l.Uploads, DailyBytes: l.Bytes}
 }
 
-func variantsOf(list []console.Variant) []*adminv1.Variant {
+func variantsOf(list []file.Variant) []*adminv1.Variant {
 	var out []*adminv1.Variant
 	for _, v := range list {
 		out = append(out, &adminv1.Variant{
-			Name: v.Name, Resize: v.Resize, Width: int32(v.Width), Height: int32(v.Height), //nolint:gosec // At most imgproxy.MaxSide.
+			Name: v.Name, Resize: v.Resize, Width: int32(v.Width), Height: int32(v.Height), //nolint:gosec // At most file.MaxSide.
 			Format: v.Format, Quality: int32(v.Quality), //nolint:gosec // At most 100.
 		})
 	}
@@ -216,24 +193,23 @@ func (s *Admin) GetFile(ctx context.Context, r *adminv1.GetFileRequest) (*adminv
 	out := &adminv1.FileDetail{
 		File: adminFile(d.File), Sha256: d.File.SHA256, Object: d.File.String(), PartCount: int32(count), PartSize: size, //nolint:gosec // At most file.MaxParts.
 		UploadId: d.File.UploadID, UploadUntil: timestamp(d.File.UploadUntil), Downloads: adminv1.Downloads_DOWNLOADS_BACKEND,
-		PurposeConfigured: d.Configured, UploaderDeleted: d.UploaderDeleted,
+		PurposeConfigured: d.Configured, UploaderDeleted: d.UploaderDeleted, Bucket: d.File.Bucket,
 	}
 	if d.Configured {
 		out.Downloads = downloads[d.Purpose.Downloads]
 	}
 	if file.Image(d.File.ContentType) {
-		out.Variants = variantsOf(d.Purpose.Made)
+		out.Variants = variantsOf(d.Purpose.Variants)
 	}
 	return out, nil
 }
 
 // id returns the file that a request names, of an app that crate serves.
 func (s *Admin) id(app, key string) (file.ID, error) {
-	a, err := s.Console.App(app)
-	if err != nil {
+	if _, err := s.Console.App(app); err != nil {
 		return file.ID{}, err
 	}
-	return file.ID{App: a.ID, Key: key}, console.GetFile{App: a.ID, Key: key}.Validate()
+	return file.ID{App: app, Key: key}, console.GetFile{App: app, Key: key}.Validate()
 }
 
 // OpenFile returns addresses of a file.

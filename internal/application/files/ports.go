@@ -90,6 +90,8 @@ type Storage interface {
 	// looks at it, for ttl from now. No cache keeps it. A browser saves it when
 	// attachment is set, and else shows what it can show safely.
 	OperatorAddress(s file.State, attachment bool, ttl time.Duration) (Address, error)
+	// Has reports whether files can go to a bucket, and be read from it.
+	Has(bucket string) bool
 	// Start starts a multipart upload of a pending file and returns the
 	// storage's name of it.
 	Start(ctx context.Context, s file.State) (string, error)
@@ -102,16 +104,15 @@ type Storage interface {
 	Abort(ctx context.Context, s file.State) error
 	// Head returns what is at the key of a file, or fails with
 	// file.ErrNotUploaded.
-	Head(ctx context.Context, id file.ID) (Object, error)
+	Head(ctx context.Context, s file.State) (Object, error)
 	// Remove removes what is at the key of a file, if anything.
-	Remove(ctx context.Context, id file.ID) error
+	Remove(ctx context.Context, s file.State) error
 }
 
 // Variants signs the addresses of the variants of images.
 type Variants interface {
-	// Address returns where the variant of purpose s.Purpose called name is
-	// of the image s, until expires.
-	Address(s file.State, name string, expires time.Time) string
+	// Address returns where the variant v of the image s is, until expires.
+	Address(s file.State, v file.Variant, expires time.Time) string
 }
 
 // Meter counts what happened.
@@ -120,6 +121,15 @@ type Meter interface {
 	Refused(ctx context.Context, app, reason string)
 	Completed(ctx context.Context, s file.State)
 	Deleted(ctx context.Context, s file.State, reason file.Reason)
+}
+
+// Apps are the apps that crate serves at the moment.
+type Apps interface {
+	// App returns the rules of an app, also of one that is turned off, whose
+	// files are still cleaned up. It fails with file.ErrUnknownApp for one that
+	// crate does not have, and with file.ErrAppUnusable while its rules cannot
+	// be read.
+	App(id string) (App, error)
 }
 
 // App is what the use cases know of an app that crate serves.

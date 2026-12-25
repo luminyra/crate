@@ -1,6 +1,7 @@
 package file
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -38,14 +39,69 @@ type Purpose struct {
 	Retention time.Duration
 	// KeepDeleted keeps the files of an uploader whom ward deleted.
 	KeepDeleted bool
-	// Variants are the names of the variants of its images.
-	Variants []string
+	// Variants are the smaller versions that there are of its images.
+	Variants []Variant
+	// Bucket is where its files go from now on.
+	Bucket string
+	// Closed says that it takes no more uploads. Its files stay as they are.
+	Closed bool
 }
 
-// HasVariant reports whether files of the content type t have the variant
-// name.
-func (p Purpose) HasVariant(name, t string) bool {
-	return Image(t) && slices.Contains(p.Variants, name)
+// Variant returns the variant called name of files of the content type t.
+func (p Purpose) Variant(name, t string) (Variant, bool) {
+	i := slices.IndexFunc(p.Variants, func(v Variant) bool { return v.Name == name })
+	if i < 0 || !Image(t) {
+		return Variant{}, false
+	}
+	return p.Variants[i], true
+}
+
+// ValidTerm reports whether s can name a purpose or a variant.
+func ValidTerm(s string) bool { return len(s) <= maxTerm && Plain(s) }
+
+// Validate reports the first thing wrong with the purpose, as an error about
+// purposes.
+func (p Purpose) Validate() error {
+	wrong := func(message string) error { return Invalid("purposes", "The purpose "+p.Name+": "+message) }
+	if !ValidTerm(p.Name) {
+		return Invalid("purposes", "A purpose's name must be up to 64 letters, digits and ._-.")
+	}
+	if p.Downloads != ToApp && p.Downloads != ToBackend {
+		return wrong("Say who may download its files: the app, or its backend alone.")
+	}
+	if len(p.Types) == 0 {
+		return wrong("List at least one content type and its largest size.")
+	}
+	images := false
+	for _, t := range slices.Sorted(maps.Keys(p.Types)) {
+		switch size := p.Types[t]; {
+		case !ValidType(t):
+			return wrong("A content type is in lower case and without parameters, such as image/png.")
+		case Scriptable(t):
+			return wrong(t + " is never taken: such files can run script in a browser.")
+		case size < 1 || size > MaxSize:
+			return wrong("The largest size of " + t + " must be 1 byte to 5 TiB.")
+		}
+		images = images || Image(t)
+	}
+	if p.Retention < 0 || p.Retention%time.Second != 0 {
+		return wrong("The retention must be whole seconds, or none.")
+	}
+	if len(p.Variants) > 0 && !images {
+		return wrong("Variants need a type of images.")
+	}
+	if len(p.Variants) > MaxVariants {
+		return wrong("It may have up to 10 variants.")
+	}
+	for i, v := range p.Variants {
+		if problem := v.problem(); problem != "" {
+			return wrong(problem)
+		}
+		if slices.ContainsFunc(p.Variants[:i], func(x Variant) bool { return x.Name == v.Name }) {
+			return wrong("The variant " + v.Name + " is listed twice.")
+		}
+	}
+	return nil
 }
 
 // check returns the canonical form of the content type t if the purpose takes

@@ -5,10 +5,10 @@ package crate
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net/netip"
 	"os"
-	"slices"
 	"syscall"
 	"time"
 
@@ -17,30 +17,28 @@ import (
 	"github.com/luminyra/conf"
 	"github.com/luminyra/conf/consul"
 	"github.com/luminyra/crate/internal/adapter/imgproxy"
-	"github.com/luminyra/crate/internal/application/files"
-	"github.com/luminyra/crate/internal/domain/file"
 	discovery "github.com/luminyra/disc/consul"
 	dovenats "github.com/luminyra/dove/nats"
-	"github.com/luminyra/hail"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/silo"
 	"github.com/luminyra/sl"
 	"github.com/luminyra/srv"
 )
 
-// Config is the whole configuration. crate reads it at start, and again when
-// it changes: the secrets of ward.webhook take effect at once, and a change of
-// anything else is logged and waits for the next start.
+// Config is what crate needs to start. The apps, their keys, purposes, limits and
+// webhooks are in the database, where operators change them. crate reads it at
+// start, and again when it changes: the secrets of ward.webhook take effect at
+// once, and a change of anything else is logged and waits for the next start.
 type Config struct {
-	// Apps are the ward apps crate serves, each with its keys, purposes and
-	// limits.
-	Apps     []App           `toml:"apps" reload:"restart"`
+	// Secrets are the keys that seal what crate keeps of others' secrets.
+	Secrets  safe.Config     `toml:"secrets" env:"SECRETS" reload:"restart"`
 	Auth     Auth            `toml:"auth" env:"AUTH" reload:"restart"`
 	Ward     Ward            `toml:"ward" env:"WARD"`
 	Database cask.PoolConfig `toml:"database" env:"DATABASE" reload:"restart"`
-	// Storage is the bucket of the files.
+	// Storage is where the files are.
 	Storage  Storage  `toml:"storage" env:"STORAGE" reload:"restart"`
 	Upload   Upload   `toml:"upload" env:"UPLOAD" reload:"restart"`
 	Download Download `toml:"download" env:"DOWNLOAD" reload:"restart"`
@@ -68,82 +66,19 @@ type Config struct {
 	Identity workload.Config `toml:"identity" env:"IDENTITY" reload:"restart"`
 }
 
-// App is a ward app that crate serves.
-type App struct {
-	// ID is the app's ID, the aud of its access tokens. It is part of the
-	// path of the app's files in the bucket.
-	ID string `toml:"id"`
-	// Name is what the console calls the app. Empty is its ID.
-	Name string `toml:"name"`
-	// Keys are the crate_sk_ keys its backends call crate with. List the old
-	// and the new one while a key rotates; crate key makes one.
-	Keys []string `toml:"keys" secret:"true"`
-	// Purposes are what the app takes files for.
-	Purposes []Purpose `toml:"purposes"`
-	// Limits bound what each user and machine uploads.
-	Limits Limits `toml:"limits"`
-	// Webhook is where the app's events are posted. Not enabled, they are not.
-	Webhook AppWebhook `toml:"webhook"`
-}
+// Scheme starts crate's sealed values: "cenc1:<key ID>:<base64url>", the text
+// form of seal/safe under crate's own label.
+const Scheme = "cenc1"
 
-// Purpose is something an app takes files for, such as avatar.
-type Purpose struct {
-	// Name is what uploads name it by.
-	Name string `toml:"name"`
-	// Uploaders are who may upload: users, machines, or backend for nobody
-	// else. The app's backend always may.
-	Uploaders []string `toml:"uploaders"`
-	// Downloads is app, when every signed-in caller of the app who holds a
-	// file's key may read it, or backend, when only the backend gets its
-	// address and gives it to whom it likes. The uploader always may read it.
-	Downloads string `toml:"downloads"`
-	// Types are the content types taken, with the largest size of each in
-	// bytes.
-	Types map[string]int64 `toml:"types"`
-	// Retention, when set, is how long after its completion a file is
-	// deleted. It applies to files completed from then on.
-	Retention time.Duration `toml:"retention"`
-	// OnUploaderDeleted is delete, the default, or keep: what becomes of the
-	// files of a user or machine that ward deleted.
-	OnUploaderDeleted string `toml:"on_uploader_deleted"`
-	// Variants are those of its images that clients may ask for, by name.
-	Variants map[string]imgproxy.Variant `toml:"variants"`
-}
-
-// Limits are what each user and machine of an app may upload in a day, which
-// starts at midnight UTC. An upload counts when it is allowed, completed or
-// not. Backends have no limits.
-type Limits struct {
-	DailyUploads int64 `toml:"daily_uploads"`
-	DailyBytes   int64 `toml:"daily_bytes"`
-}
-
-// AppWebhook is an app's webhook endpoint.
-type AppWebhook struct {
-	// Enabled sends to the endpoint. One not enabled gets nothing, and its
-	// other settings are not checked.
-	Enabled bool   `toml:"enabled"`
-	URL     string `toml:"url"`
-	// Secrets sign each request, as Standard Webhooks describes: whsec_
-	// secrets, each of which the endpoint may verify with.
-	Secrets []string `toml:"secrets" secret:"true"`
-	// Events are the event types the endpoint takes, exact or a prefix ending
-	// in *. Empty is every type.
-	Events []string `toml:"events"`
-}
-
-// endpoint returns the hail endpoint of w.
-func (w AppWebhook) endpoint() hail.Endpoint {
-	ep := hail.Endpoint{URL: w.URL, Types: w.Events}
-	if len(ep.Types) == 0 {
-		ep.Types = []string{"*"}
+// keyring returns the keys that seal the secrets of webhooks and the apps' ward
+// keys in the database: the current one seals, and it and the previous ones
+// open.
+func (c *Config) keyring() (*safe.Keyring, error) {
+	ring, err := c.Secrets.Keyring()
+	if err != nil {
+		return nil, fmt.Errorf("secrets.%w", err)
 	}
-	for _, s := range w.Secrets {
-		if secret, err := hail.ParseSecret(s); err == nil {
-			ep.Secrets = append(ep.Secrets, secret)
-		}
-	}
-	return ep
+	return ring.WithScheme(Scheme), nil
 }
 
 // Auth says how users and machines are authenticated: by ward's access tokens,
@@ -169,10 +104,6 @@ type Ward struct {
 	Events WardEvents `toml:"events" env:"EVENTS" reload:"restart"`
 	// Webhook receives ward's webhooks on the internal listener.
 	Webhook WardWebhook `toml:"webhook" env:"WEBHOOK"`
-	// SecretKeys are the apps' sk_ secret keys at ward, by app ID, with which
-	// "crate user delete" asks who was deleted. The crate that serves does not
-	// use them.
-	SecretKeys map[string]string `toml:"secret_keys" secret:"true"`
 }
 
 // WardEvents reads user.deleted and machine.deleted from the stream that ward
@@ -212,9 +143,14 @@ func (w WardWebhook) Configured() bool {
 	return false
 }
 
-// Storage is a bucket of an S3-compatible service.
+// Storage is one or more buckets of an S3-compatible service. Its address and
+// credentials are not for operators to change: with others, no file could be
+// read, and the credentials may open more than crate's buckets.
 type Storage struct {
 	silo.Config
+	// Buckets are more buckets that a purpose may use in place of bucket, with
+	// the same credentials. Take none away that still has files.
+	Buckets []string `toml:"buckets" env:"BUCKETS"`
 	// PublicEndpoint is where clients reach the storage, when that is not
 	// endpoint. The addresses are signed for it.
 	PublicEndpoint string `toml:"public_endpoint" env:"PUBLIC_ENDPOINT"`
@@ -253,10 +189,13 @@ type Console struct {
 	// AdminService takes. Empty, crate does not serve AdminService.
 	App string `toml:"app" env:"APP"`
 	// AdminRoles are the roles in that app that let someone see what crate
-	// knows of files, open them and delete them, and ViewerRoles those that
-	// only let them see it.
-	AdminRoles  []string `toml:"admin_roles" env:"ADMIN_ROLES" default:"crate.admin"`
-	ViewerRoles []string `toml:"viewer_roles" env:"VIEWER_ROLES" default:"crate.viewer"`
+	// knows of files, open them and delete them, SettingsRoles those that let
+	// them change which apps crate serves and how, and make keys for their
+	// backends, and ViewerRoles those that only let them see it all. Neither of
+	// the first two includes the other.
+	AdminRoles    []string `toml:"admin_roles" env:"ADMIN_ROLES" default:"crate.admin"`
+	SettingsRoles []string `toml:"settings_roles" env:"SETTINGS_ROLES" default:"crate.settings"`
+	ViewerRoles   []string `toml:"viewer_roles" env:"VIEWER_ROLES" default:"crate.viewer"`
 	// CORSOrigins are the origins that the console is served from, such as
 	// https://console.example.com. Pages of others cannot call AdminService.
 	CORSOrigins []string `toml:"cors_origins" env:"CORS_ORIGINS"`
@@ -277,10 +216,11 @@ type Webhooks struct {
 	// Lifetime is how long a webhook that keeps failing is tried.
 	Lifetime time.Duration `toml:"lifetime" env:"LIFETIME" default:"72h"`
 	Timeout  time.Duration `toml:"timeout" env:"TIMEOUT" default:"10s"`
-	// AllowPrivateNetworks lets the apps' webhook URLs reach private, loopback
-	// and link-local addresses, for apps on crate's own network. Off, such
-	// addresses are refused against server-side request forgery.
-	AllowPrivateNetworks bool `toml:"allow_private_networks" env:"ALLOW_PRIVATE_NETWORKS"`
+	// AllowNetworks are the internal networks that webhooks may be in, for apps
+	// on crate's own network. crate refuses every other address that is not
+	// public, since webhooks are set up while it runs: whoever may do that could
+	// otherwise have crate call what only crate can reach.
+	AllowNetworks []netip.Prefix `toml:"allow_networks" env:"ALLOW_NETWORKS"`
 }
 
 // Events publishes crate's events to NATS JetStream.
@@ -358,72 +298,9 @@ func WatchConfig(args []string, lookup func(string) (string, bool), out io.Write
 	return live, err
 }
 
-// AppIDs returns the IDs of the apps.
-func (c *Config) AppIDs() []string {
-	ids := make([]string, len(c.Apps))
-	for i, a := range c.Apps {
-		ids[i] = a.ID
-	}
-	return ids
-}
-
-// keys returns the backend keys of each app.
-func (c *Config) keys() map[string][]string {
-	out := map[string][]string{}
-	for _, a := range c.Apps {
-		out[a.ID] = a.Keys
-	}
-	return out
-}
-
-// endpoints returns the enabled webhook endpoints of the apps by app ID.
-func (c *Config) endpoints() map[string]hail.Endpoint {
-	out := map[string]hail.Endpoint{}
-	for _, a := range c.Apps {
-		if a.Webhook.Enabled {
-			out[a.ID] = a.Webhook.endpoint()
-		}
-	}
-	return out
-}
+// buckets returns the buckets of the files, the default one first.
+func (s Storage) buckets() []string { return append([]string{s.Bucket}, s.Buckets...) }
 
 // hears reports whether crate learns of the users and machines that ward
 // deleted.
 func (c *Config) hears() bool { return c.Ward.Events.Enabled || c.Ward.Webhook.Configured() }
-
-// apps returns what the use cases know of each app.
-func (c *Config) apps() map[string]files.App {
-	out := map[string]files.App{}
-	for _, a := range c.Apps {
-		app := files.App{Purposes: map[string]file.Purpose{}, Limits: file.Limits{Uploads: a.Limits.DailyUploads, Bytes: a.Limits.DailyBytes}}
-		for _, p := range a.Purposes {
-			app.Purposes[p.Name] = p.domain()
-		}
-		out[a.ID] = app
-	}
-	return out
-}
-
-func (x Purpose) domain() file.Purpose {
-	out := file.Purpose{
-		Name: x.Name, Uploaders: file.Uploaders{Users: slices.Contains(x.Uploaders, "users"), Machines: slices.Contains(x.Uploaders, "machines")},
-		Downloads: file.Access(x.Downloads), Types: x.Types, Retention: x.Retention, KeepDeleted: x.OnUploaderDeleted == "keep",
-	}
-	for name := range x.Variants {
-		out.Variants = append(out.Variants, name)
-	}
-	return out
-}
-
-// variants returns the variants of every purpose.
-func (c *Config) variants() map[imgproxy.Name]imgproxy.Variant {
-	out := map[imgproxy.Name]imgproxy.Variant{}
-	for _, a := range c.Apps {
-		for _, p := range a.Purposes {
-			for name, v := range p.Variants {
-				out[imgproxy.Name{App: a.ID, Purpose: p.Name, Variant: name}] = v
-			}
-		}
-	}
-	return out
-}

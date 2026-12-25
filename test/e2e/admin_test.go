@@ -47,7 +47,9 @@ func TestAdminAccess(t *testing.T) {
 		return status.Code(conn.Invoke(ctx, method, &emptypb.Empty{}, &emptypb.Empty{}))
 	}
 	admin, viewer := e.operator("root", "crate.admin"), e.operator("eve", "crate.viewer")
+	setter := e.operator("sam", "crate.settings")
 	adminsOnly := []string{"OpenFile", "DeleteFile"}
+	sets := []string{"CreateApp", "UpdateApp", "SetWardKey", "DeleteApp", "CreateAppKey", "RevokeAppKey", "SaveWebhook", "DeleteWebhook"}
 	seen := 0
 	for _, m := range adminv1.AdminService_ServiceDesc.Methods {
 		method := "/" + adminv1.AdminService_ServiceDesc.ServiceName + "/" + m.MethodName
@@ -64,18 +66,28 @@ func TestAdminAccess(t *testing.T) {
 			}
 		}
 		denied := code(viewer, method) == codes.PermissionDenied
-		if denied != slices.Contains(adminsOnly, m.MethodName) {
+		if denied != slices.Contains(append(adminsOnly, sets...), m.MethodName) {
 			t.Errorf("%s as a viewer: denied %v", m.MethodName, denied)
 		}
 		if denied {
 			seen++
 		}
-		if got := code(admin, method); got != codes.OK && got != codes.NotFound && got != codes.InvalidArgument {
-			t.Errorf("%s as an admin: %s", m.MethodName, got)
+		for who, x := range map[string]struct {
+			token string
+			not   []string
+		}{"an admin": {admin, sets}, "one who changes settings": {setter, adminsOnly}} {
+			got := code(x.token, method)
+			if slices.Contains(x.not, m.MethodName) {
+				if got != codes.PermissionDenied {
+					t.Errorf("%s as %s: %s", m.MethodName, who, got)
+				}
+			} else if got != codes.OK && got != codes.NotFound && got != codes.InvalidArgument {
+				t.Errorf("%s as %s: %s", m.MethodName, who, got)
+			}
 		}
 	}
-	if seen != len(adminsOnly) {
-		t.Errorf("%d methods need an admin, not %d", seen, len(adminsOnly))
+	if seen != len(adminsOnly)+len(sets) {
+		t.Errorf("%d methods need more than a viewer, not %d", seen, len(adminsOnly)+len(sets))
 	}
 	// The console's token opens nothing else.
 	for _, method := range []string{"/crate.v1.FileService/ListFiles", "/crate.v1.BackendService/ListFiles"} {
@@ -189,7 +201,8 @@ func TestAdmin(t *testing.T) {
 		}
 	}
 	get("/v1/admin/apps", &apps)
-	if len(apps.Apps) != 2 || apps.Apps[0].AppID != "shop" || apps.Apps[0].Limits.DailyUploads != "20" || !strings.HasPrefix(apps.Apps[0].WebhookHost, "127.0.0.1:") {
+	slices.Reverse(apps.Apps) // blog comes first.
+	if len(apps.Apps) != 2 || apps.Apps[0].AppID != "shop" || apps.Apps[0].Name != "Shop" || apps.Apps[0].Limits.DailyUploads != "20" || !strings.HasPrefix(apps.Apps[0].WebhookHost, "127.0.0.1:") {
 		t.Fatalf("%+v", apps)
 	}
 	if p := apps.Apps[0].Purposes[1]; p.Name != "contract" || p.Downloads != "DOWNLOADS_BACKEND" || !p.KeepDeleted || !slices.Equal(p.Uploaders, []string{"users"}) ||
@@ -333,11 +346,11 @@ func TestAdmin(t *testing.T) {
 	next := log.NextPageToken
 	log = auditJSON{}
 	get("/v1/admin/audit?page_size=1&page_token="+next, &log)
-	if len(log.Events) != 1 || log.NextPageToken != "" || log.Events[0].Action != "file.open" || log.Events[0].ResourceID != contract.Key {
+	if len(log.Events) != 1 || log.Events[0].Action != "file.open" || log.Events[0].ResourceID != contract.Key {
 		t.Errorf("%+v", log)
 	}
 	for query, want := range map[string]int{
-		"app_id=blog": 0, "app_id=shop": 2, "actor_id=root": 2, "actor_id=eve": 0, "action=file.open": 1, "resource_id=" + first.Key: 1, "until=" + hour: 0, "since=" + hour: 2,
+		"app_id=blog": 2, "app_id=shop": 5, "actor_id=root": 2, "actor_id=eve": 0, "action=file.open": 1, "resource_id=" + first.Key: 1, "until=" + hour: 0, "since=" + hour: 7,
 	} {
 		log = auditJSON{}
 		if get("/v1/admin/audit?"+query, &log); len(log.Events) != want {

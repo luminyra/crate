@@ -3,13 +3,14 @@ module github.com/luminyra/crate
 go 1.27.0
 
 require (
+	github.com/jackc/pgx/v5 v5.13.0
 	github.com/luminyra/cask v0.8.1-0.20261225174731-037a36354a58
 	github.com/luminyra/cask/casktest v0.1.0
 	github.com/luminyra/cask/postgres v0.0.0-20261225174731-037a36354a58
 	github.com/luminyra/codec v0.7.1-0.20261225164310-46bae9676e8c
-	github.com/luminyra/conf v0.6.1-0.20261225175247-f4a19684f57d
+	github.com/luminyra/conf v0.6.1-0.20261225192356-e501b8898a3c
 	github.com/luminyra/conf/consul v0.6.0
-	github.com/luminyra/crate/api v0.1.1-0.20261225175425-6d4c84366d72
+	github.com/luminyra/crate/api v0.1.1-0.20261225205940-e411556f33c5
 	github.com/luminyra/crate/event v0.1.1-0.20261225175425-25645fd65ab8
 	github.com/luminyra/crate/sdk v0.1.1-0.20261225145902-f0f2aa0c7112
 	github.com/luminyra/disc v0.6.0
@@ -29,18 +30,18 @@ require (
 	github.com/luminyra/obs/oteltrans v0.5.0
 	github.com/luminyra/obs/telemetry v0.10.1-0.20261225174152-d5a84b641bb4
 	github.com/luminyra/resil v0.8.1
-	github.com/luminyra/seal v0.10.0
+	github.com/luminyra/seal v0.10.1-0.20261225173755-002b87ca99f0
 	github.com/luminyra/silo v0.2.1
 	github.com/luminyra/sl v0.7.1
 	github.com/luminyra/srv v0.10.0
 	github.com/luminyra/tick v0.4.0
-	github.com/luminyra/trans v0.8.0
+	github.com/luminyra/trans v0.8.1-0.20261225202957-c36edb5552a5
 	github.com/luminyra/trans/rest v0.7.1
 	github.com/luminyra/trans/rpc v0.8.1
 	github.com/luminyra/veto v0.4.0
 	github.com/luminyra/wake v0.3.0
 	github.com/luminyra/ward/event v0.4.1-0.20261225145814-eff957b56131
-	github.com/luminyra/ward/sdk v0.10.1-0.20261225185754-4e021c6e6840
+	github.com/luminyra/ward/sdk v0.10.1-0.20261225202505-9669f5efe86a
 	github.com/luminyra/writ v0.5.0
 	github.com/luminyra/writ/otelwrit v0.3.0
 	github.com/luminyra/writ/writsql v0.7.0
@@ -65,7 +66,6 @@ require (
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/pgx/v5 v5.13.0 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/luminyra/cask/caskvet v0.2.1 // indirect

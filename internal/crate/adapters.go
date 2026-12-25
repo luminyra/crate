@@ -3,8 +3,6 @@ package crate
 import (
 	"context"
 	"fmt"
-	"github.com/luminyra/obs/oteldove"
-	"go.opentelemetry.io/otel/metric"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,6 +11,7 @@ import (
 	"github.com/luminyra/cask/postgres"
 	"github.com/luminyra/crate/event"
 	"github.com/luminyra/crate/internal/adapter/imgproxy"
+	"github.com/luminyra/crate/internal/adapter/live"
 	"github.com/luminyra/crate/internal/adapter/meter"
 	"github.com/luminyra/crate/internal/adapter/outbound"
 	"github.com/luminyra/crate/internal/adapter/persistence"
@@ -27,6 +26,7 @@ import (
 	"github.com/luminyra/hail"
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/obs/otelcask"
+	"github.com/luminyra/obs/oteldove"
 	"github.com/luminyra/obs/otelhail"
 	"github.com/luminyra/obs/otelresil"
 	"github.com/luminyra/obs/oteltrans"
@@ -35,10 +35,12 @@ import (
 	"github.com/luminyra/srv"
 	"github.com/luminyra/wake"
 	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/ward/sdk/apps"
 	"github.com/luminyra/writ"
 	"github.com/luminyra/writ/otelwrit"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel/metric"
 )
 
 // natsConn is the NATS connection, which the container closes, with the
@@ -84,6 +86,7 @@ func registerAdapters(c *ioc.Container) {
 		}
 		return db, nil
 	})
+	c.Provide(func(c *ioc.Container) (*persistence.Store, error) { return persistence.New(c.Need[*cask.DB]()), nil })
 	c.Provide(func(c *ioc.Container) (*outbox.Outbox, error) {
 		return outbox.New(c.Need[*cask.DB]().Pool(), outbox.Config{Table: "crate_events", Dialect: outbox.Postgres})
 	})
@@ -99,7 +102,7 @@ func registerAdapters(c *ioc.Container) {
 		base.MaxIdleConnsPerHost = 16
 		sc.Client = &http.Client{Transport: c.Need[*telemetry.Instruments]().HTTPTransport(base, telemetry.WithRedactedPath())}
 		s, err := storage.New(storage.Config{
-			Config: sc, PublicEndpoint: cfg.Storage.PublicEndpoint, Timeout: cfg.Storage.Timeout,
+			Config: sc, Buckets: cfg.Storage.Buckets, PublicEndpoint: cfg.Storage.PublicEndpoint, Timeout: cfg.Storage.Timeout,
 			Lifetime: cfg.Download.Lifetime, Window: cfg.Download.Window,
 		})
 		if err != nil {
@@ -129,14 +132,25 @@ func registerAdapters(c *ioc.Container) {
 		}
 		return wardClient{client}, nil
 	})
-	c.Provide(func(c *ioc.Container) (*wardsdk.Verifier, error) {
-		cfg := c.Need[Config]()
-		return newVerifier(c, cfg.AppIDs(), cfg.Auth.GatewaySecrets)
+	c.Provide(func(c *ioc.Container) (*apps.Verifier, error) {
+		cfg := verifierConfig(c)
+		cfg.GatewaySecrets = c.Need[Config]().Auth.GatewaySecrets
+		// What is wrong with it shows at the start, not at the first app.
+		cfg.Apps = []string{"-"}
+		if _, err := wardsdk.NewVerifier(cfg); err != nil {
+			return nil, srv.UsageError(fmt.Errorf("auth: %w", err))
+		}
+		return &apps.Verifier{Apps: c.Need[*live.Settings]().On, Config: cfg}, nil
 	})
 	c.Provide(func(c *ioc.Container) (consoleVerifier, error) {
 		// Without gateway secrets: a gateway's signed headers make no operator.
-		v, err := newVerifier(c, []string{c.Need[Config]().Console.App}, nil)
-		return consoleVerifier{v}, err
+		cfg := verifierConfig(c)
+		cfg.Apps = []string{c.Need[Config]().Console.App}
+		v, err := wardsdk.NewVerifier(cfg)
+		if err != nil {
+			return consoleVerifier{}, srv.UsageError(fmt.Errorf("auth: %w", err))
+		}
+		return consoleVerifier{v}, nil
 	})
 	c.Provide(func(c *ioc.Container) (*wake.Recorder, error) {
 		store, err := wake.NewSQL(c.Need[*cask.DB](), wake.SQLConfig{Table: "crate_audit"})
@@ -172,7 +186,7 @@ func registerAdapters(c *ioc.Container) {
 	c.Provide(func(c *ioc.Container) (*console.Service, error) {
 		cfg := c.Need[Config]()
 		return &console.Service{
-			Store: persistence.New(c.Need[*cask.DB]()), Apps: cfg.consoleApps(), Audit: c.Need[*wake.Recorder](), KeepAudit: cfg.Console.AuditRetention,
+			Store: c.Need[*persistence.Store](), Apps: c.Need[*live.Settings](), Audit: c.Need[*wake.Recorder](), KeepAudit: cfg.Console.AuditRetention,
 			Layers: layers(c),
 		}, nil
 	})
@@ -181,28 +195,34 @@ func registerAdapters(c *ioc.Container) {
 // consoleVerifier checks the access tokens of the console's app.
 type consoleVerifier struct{ *wardsdk.Verifier }
 
-// newVerifier checks ward's access tokens of apps and, with secrets, the
-// identity headers that a gateway signed.
-func newVerifier(c *ioc.Container, apps, secrets []string) (*wardsdk.Verifier, error) {
-	cfg := c.Need[Config]()
-	jwks, url := cfg.Auth.JWKS, cfg.Auth.JWKSURL
+// wardHTTPSide returns where ward serves HTTP, and the client that reaches it,
+// nil for one without mutual TLS and discovery.
+func wardHTTPSide(c *ioc.Container) (origin string, client *http.Client) {
+	cfg := c.Need[Config]().Auth
+	if strings.HasPrefix(cfg.JWKSURL, wardHTTP+"/") {
+		found := c.Need[wardClient]()
+		return found.Origin, found.Client
+	}
+	if id := c.Need[membership]().identity; id != nil {
+		// What is asked of ward goes to ward itself, over mutual TLS.
+		client = id.HTTPClient("ward")
+	}
+	return cfg.wardOrigin(), client
+}
+
+// verifierConfig is what the verifiers of ward's access tokens have alike.
+func verifierConfig(c *ioc.Container) wardsdk.VerifierConfig {
+	cfg := c.Need[Config]().Auth
+	jwks, url := cfg.JWKS, cfg.JWKSURL
+	origin, client := wardHTTPSide(c)
+	jwks.Client = client
 	if path, ok := strings.CutPrefix(url, wardHTTP); ok {
-		client := c.Need[wardClient]()
-		jwks.Client, url = client.Client, client.Origin+path
+		url = origin + path
 		// Without an identity, ward is called in the clear on the private
 		// network that Consul describes.
 		jwks.AllowHTTP = true
-	} else if id := c.Need[membership]().identity; id != nil {
-		// ward's keys come from ward itself, over mutual TLS.
-		jwks.Client = id.HTTPClient("ward")
 	}
-	v, err := wardsdk.NewVerifier(wardsdk.VerifierConfig{
-		Issuer: cfg.Auth.Issuer, Apps: apps, JWKSURL: url, JWKS: jwks, Leeway: cfg.Auth.Leeway, GatewaySecrets: secrets,
-	})
-	if err != nil {
-		return nil, srv.UsageError(fmt.Errorf("auth: %w", err))
-	}
-	return v, nil
+	return wardsdk.VerifierConfig{Issuer: cfg.Issuer, JWKSURL: url, JWKS: jwks, Leeway: cfg.Leeway}
 }
 
 // layers are the outermost layers of every use case.
@@ -213,20 +233,17 @@ func layers(c *ioc.Container) []writ.Layer {
 // newFiles assembles the use cases.
 func newFiles(c *ioc.Container) (*files.Service, error) {
 	cfg, db, logger := c.Need[Config](), c.Need[*cask.DB](), c.Need[*slog.Logger]()
-	endpoints := cfg.endpoints()
+	use := c.Need[*live.Settings]()
 	events := &outbound.Events{
 		Prefix: cfg.Events.SubjectPrefix, Queue: c.Need[*hail.Queue](),
-		Accepts: func(app string, t event.Type) bool {
-			ep, ok := endpoints[app]
-			return ok && ep.Accepts(string(t))
-		},
+		Accepts: func(app string, t event.Type) bool { return use.Accepts(app, string(t)) },
 	}
 	var box *outbox.Outbox
 	if cfg.Events.Enabled {
 		box = c.Need[*outbox.Outbox]()
 	}
 	s := &files.Service{
-		Store: persistence.New(db), Storage: c.Need[*storage.Storage](), Meter: c.Need[*meter.Metrics](), Apps: cfg.apps(),
+		Store: c.Need[*persistence.Store](), Storage: c.Need[*storage.Storage](), Meter: c.Need[*meter.Metrics](), Apps: use,
 		Rules:      file.Rules{SingleUpTo: cfg.Upload.SingleUpTo, PartSize: cfg.Upload.PartSize, CompleteWithin: cfg.Upload.CompleteWithin},
 		AddressTTL: cfg.Upload.TTL,
 		Layers:     layers(c),
@@ -235,7 +252,7 @@ func newFiles(c *ioc.Container) (*files.Service, error) {
 		Logger:     logger,
 	}
 	if cfg.Imgproxy.Enabled() {
-		signer, err := imgproxy.New(cfg.Imgproxy, cfg.Storage.Bucket, cfg.variants())
+		signer, err := imgproxy.New(cfg.Imgproxy)
 		if err != nil {
 			return nil, srv.UsageError(fmt.Errorf("imgproxy: %w", err))
 		}

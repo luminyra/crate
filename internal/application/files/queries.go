@@ -13,7 +13,7 @@ const (
 	DefaultPageSize = 50
 	MaxPageSize     = 200
 	// MaxVariants is the most variants of one GetDownloads.
-	MaxVariants = 10
+	MaxVariants = file.MaxVariants
 )
 
 // visible returns st unless it is gone for callers: deleted, or due to be by
@@ -178,7 +178,11 @@ type Download struct {
 // getDownloads returns the addresses in the order of the keys, each once,
 // without the files that are not there or not for the caller.
 func (s *Service) getDownloads(ctx context.Context, q GetDownloads) ([]Download, error) {
-	purposes := s.Apps[q.App].Purposes
+	app, err := s.Apps.App(q.App)
+	if err != nil {
+		return nil, err
+	}
+	purposes := app.Purposes
 	for _, name := range q.Variants {
 		if !hasVariant(purposes, name) {
 			return nil, file.Invalid("variants", "No purpose of the app has a variant of that name.")
@@ -217,11 +221,11 @@ func (s *Service) getDownloads(ctx context.Context, q GetDownloads) ([]Download,
 		}
 		d := Download{File: f, URL: a.URL, ExpiresAt: a.ExpiresAt}
 		for _, name := range q.Variants {
-			if p.HasVariant(name, f.ContentType) {
+			if v, ok := p.Variant(name, f.ContentType); ok && s.Variants != nil {
 				if d.Variants == nil {
 					d.Variants = map[string]string{}
 				}
-				d.Variants[name] = s.Variants.Address(f, name, a.ExpiresAt)
+				d.Variants[name] = s.Variants.Address(f, v, a.ExpiresAt)
 			}
 		}
 		out = append(out, d)
@@ -231,7 +235,7 @@ func (s *Service) getDownloads(ctx context.Context, q GetDownloads) ([]Download,
 
 func hasVariant(purposes map[string]file.Purpose, name string) bool {
 	for _, p := range purposes {
-		if slices.Contains(p.Variants, name) {
+		if slices.ContainsFunc(p.Variants, func(v file.Variant) bool { return v.Name == name }) {
 			return true
 		}
 	}

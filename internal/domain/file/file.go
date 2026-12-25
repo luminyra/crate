@@ -59,6 +59,9 @@ type State struct {
 	// name of the multipart upload, once it was started.
 	PartSize int64
 	UploadID string
+	// Bucket is that of the storage which holds the file. It stays the same
+	// when its purpose moves to another one.
+	Bucket string
 
 	CreatedAt time.Time
 	// UploadUntil is when the upload can be completed no more; no address of
@@ -118,6 +121,9 @@ type Rules struct {
 
 // NewUpload returns the pending file of an upload that p takes.
 func NewUpload(spec Spec, p Purpose, r Rules, now time.Time) (*File, error) {
+	if p.Closed {
+		return nil, ErrPurposeClosed
+	}
 	if !ValidUploader(spec.Uploader) {
 		return nil, Invalid("uploader", "The uploader must be an ID of up to 128 letters, digits and ._-.")
 	}
@@ -137,7 +143,7 @@ func NewUpload(spec Spec, p Purpose, r Rules, now time.Time) (*File, error) {
 	s := State{
 		App: spec.App, Key: NewKey(spec.Uploader), Uploader: spec.Uploader, Purpose: p.Name, Name: spec.Name,
 		ContentType: contentType, Size: spec.Size, SHA256: spec.SHA256,
-		Status: Pending, CreatedAt: now, UploadUntil: now.Add(r.CompleteWithin),
+		Status: Pending, Bucket: p.Bucket, CreatedAt: now, UploadUntil: now.Add(r.CompleteWithin),
 	}
 	if parts := Cut(spec.Size, r.SingleUpTo, r.PartSize); parts.Count > 1 {
 		// A storage does not check the SHA-256 of a file sent in parts, so

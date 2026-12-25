@@ -8,107 +8,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Breaking:** `0001_init.sql` changes in place: `files` gains six indexes for the lists of operators, and `purpose_totals`, `upload_days` and the tables of the audit log, `crate_audit` and `crate_audit_heads`, are new. A database made by an earlier version fails cask's checksum check. Use a new one, or stop crate, back the database up and run this, with a console or without one. It reads all of `files` once and counts what is there: the days before the upgrade lack the uploads whose files were deleted since. The indexes take about three times as much space on the disk as before.
-
-  ```sql
-  BEGIN;
-  CREATE INDEX files_created ON files (app_id, created_at DESC, key DESC);
-  CREATE INDEX files_created_uploader ON files (app_id, uploader, created_at DESC, key DESC);
-  CREATE INDEX files_created_purpose ON files (app_id, purpose, created_at DESC, key DESC);
-  CREATE INDEX files_created_family ON files (app_id, split_part(content_type, '/', 1), created_at DESC, key DESC);
-  CREATE INDEX files_created_status ON files (app_id, status, created_at DESC, key DESC) WHERE status <> 'ready';
-  CREATE INDEX files_largest ON files (app_id, size DESC, key DESC);
-  CREATE TABLE purpose_totals (
-  	app_id  TEXT     NOT NULL,
-  	purpose TEXT     NOT NULL,
-  	slot    SMALLINT NOT NULL,
-  	files   BIGINT   NOT NULL,
-  	bytes   BIGINT   NOT NULL,
-  	PRIMARY KEY (app_id, purpose, slot)
-  );
-
-  CREATE TABLE upload_days (
-  	app_id          TEXT     NOT NULL,
-  	day             DATE     NOT NULL,
-  	purpose         TEXT     NOT NULL,
-  	slot            SMALLINT NOT NULL,
-  	uploads         BIGINT   NOT NULL DEFAULT 0,
-  	completed       BIGINT   NOT NULL DEFAULT 0,
-  	abandoned       BIGINT   NOT NULL DEFAULT 0,
-  	completed_bytes BIGINT   NOT NULL DEFAULT 0,
-  	PRIMARY KEY (app_id, day, purpose, slot)
-  );
-  INSERT INTO purpose_totals (app_id, purpose, slot, files, bytes)
-  	SELECT app_id, purpose, ascii(right(key, 1)) % 8 AS slot, count(*), sum(size) FROM files WHERE status = 'ready' GROUP BY app_id, purpose, slot;
-  INSERT INTO upload_days (app_id, day, purpose, slot, uploads, completed, abandoned, completed_bytes)
-  	SELECT app_id, (created_at AT TIME ZONE 'UTC')::date AS day, purpose, ascii(right(key, 1)) % 8 AS slot, count(*), count(completed_at),
-  		count(*) FILTER (WHERE status = 'deleted' AND completed_at IS NULL), COALESCE(sum(size) FILTER (WHERE completed_at IS NOT NULL), 0)
-  	FROM files WHERE created_at >= now() - interval '90 days' GROUP BY app_id, day, purpose, slot;
-  CREATE TABLE IF NOT EXISTS crate_audit (
-  	id uuid PRIMARY KEY,
-  	stream text NOT NULL,
-  	seq bigint NOT NULL DEFAULT 0,
-  	occurred_at timestamptz NOT NULL,
-  	recorded_at timestamptz NOT NULL,
-  	actor_kind text NOT NULL,
-  	actor_id text NOT NULL,
-  	on_behalf_of_kind text NOT NULL DEFAULT '',
-  	on_behalf_of_id text NOT NULL DEFAULT '',
-  	action text NOT NULL,
-  	resource_type text NOT NULL,
-  	resource_id text NOT NULL DEFAULT '',
-  	parent_type text NOT NULL DEFAULT '',
-  	parent_id text NOT NULL DEFAULT '',
-  	outcome text NOT NULL,
-  	reason text NOT NULL DEFAULT '',
-  	request_id text NOT NULL DEFAULT '',
-  	trace_id text NOT NULL DEFAULT '',
-  	client_ip text NOT NULL DEFAULT '',
-  	user_agent text NOT NULL DEFAULT '',
-  	attrs json NOT NULL DEFAULT '{}',
-  	prev_hash text NOT NULL DEFAULT '',
-  	hash text NOT NULL DEFAULT ''
-  );
-
-  CREATE UNIQUE INDEX IF NOT EXISTS crate_audit_chain ON crate_audit (stream, seq) WHERE seq > 0;
-
-  CREATE INDEX IF NOT EXISTS crate_audit_stream ON crate_audit (stream, occurred_at, id);
-
-  CREATE INDEX IF NOT EXISTS crate_audit_time ON crate_audit (occurred_at, id);
-
-  CREATE INDEX IF NOT EXISTS crate_audit_actor ON crate_audit (actor_id, occurred_at, id);
-
-  CREATE INDEX IF NOT EXISTS crate_audit_resource ON crate_audit (resource_type, resource_id, occurred_at, id);
-
-  CREATE INDEX IF NOT EXISTS crate_audit_request ON crate_audit (request_id) WHERE request_id <> '';
-
-  CREATE INDEX IF NOT EXISTS crate_audit_trace ON crate_audit (trace_id) WHERE trace_id <> '';
-
-  CREATE TABLE IF NOT EXISTS crate_audit_heads (
-  	stream text PRIMARY KEY,
-  	seq bigint NOT NULL,
-  	hash text NOT NULL,
-  	purged_seq bigint NOT NULL DEFAULT 0,
-  	purged_hash text NOT NULL DEFAULT ''
-  );
-
-  CREATE OR REPLACE FUNCTION crate_audit_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
-  BEGIN
-  	RAISE EXCEPTION 'wake: % is append-only', TG_TABLE_NAME;
-  END
-  $$;
-
-  CREATE OR REPLACE TRIGGER crate_audit_append_only BEFORE UPDATE ON crate_audit
-  	FOR EACH ROW EXECUTE FUNCTION crate_audit_append_only();
-  UPDATE cask_migrations SET checksum = '090dd34cdfbc89d45a36e73763e3b72caaf8004fe955ed0f0e0706cecafb684d' WHERE version = 1;
-  COMMIT;
-  ```
+- **Breaking:** this version needs a new database. `0001_init.sql` changes in place, and a database made by v0.1.0 fails cask's checksum check. `crate import` moves the apps of the old configuration file into the new one.
+- **Breaking:** the apps are in the database, and operators change them through `AdminService` while crate runs: `[[apps]]` and `ward.secret_keys` are refused in the configuration, and `[secrets]`, with a key from `crate keygen`, is required. Move them with `crate import old.toml -yes -config crate.toml`. crate shows the names and icons that ward has of the apps. `crate key` is gone: `CreateAppKey` makes keys.
+- **Breaking:** `webhooks.allow_networks`, a list of networks, takes the place of `webhooks.allow_private_networks`. crate checks the address that it connects to, and calls internal networks only when they are listed.
+- `ListApps` and `GetOverview` have the apps by ID, those that are turned off among them.
 - **Breaking:** crate reads ward's events on the subjects of a ward that puts the app in them, `ward.events.*.user.deleted` and `ward.events.*.machine.deleted`, through two new durable consumers. To miss none of its events: replace ward first; wait until ward has sent all it had staged before (`SELECT count(*) FROM event_outbox WHERE sent IS NULL AND dead IS NULL` in ward's database was 0 once since the new ward started); let the old crate handle what waits on its old durables; and replace crate then, within the time that ward's stream keeps events, 7 days by default. The new durables begin at the start of the stream. Delete the old ones, whose filters lack the app, afterwards.
 - An app ID may have a dot with events on: the app is one token of the subject, with such a byte as `%XX`.
 
 ### Added
 
-- `crate user delete APP [ID...] [-yes]` finds the users and machines whom ward deleted without crate hearing of it, and with `-yes` deletes what crate keeps of them, as the event would have. It asks ward with the new `ward.secret_keys`.
+- `AdminService` adds, changes, turns off and deletes apps: `CreateApp`, `GetApp`, `UpdateApp`, `DeleteApp`, `SetWardKey`, `ListAppKeys`, `CreateAppKey`, `RevokeAppKey`, `GetWebhook`, `SaveWebhook` and `DeleteWebhook`. Changing needs a role of its own, `console.settings_roles`, `crate.settings` by default, which neither includes `crate.admin` nor is part of it; every operator may read. A change holds for every replica within about a second. Secrets are sealed in the database and never shown, and the audit log has the names of what was changed.
+- A purpose can be closed, and takes no more files then (`CRATE_PURPOSE_CLOSED`). One that has files can be neither removed nor renamed. Files of before stay readable when the types, sizes, uploaders, retention or bucket of their purpose change.
+- `storage.buckets`: more buckets, of which a purpose may use one in place of the default. crate remembers the bucket of each file, and `FileDetail` has it.
+- `crate import` and `crate keygen`.
+- `crate user delete APP [ID...] [-yes]` finds the users and machines whom ward deleted without crate hearing of it, and with `-yes` deletes what crate keeps of them, as the event would have. It asks ward with the app's ward key, which `SetWardKey` sets.
 - `crate.admin.v1.AdminService`, the API of a web console for the people who operate crate, under `/v1/admin/`, served only when `console.app` names the ward app that they sign in to: an overview of files and uploads, an app's files in every state, a file and its variants, what a user holds, how the apps are configured, and the audit log. `console.viewer_roles`, `crate.viewer` unless set, may read; `console.admin_roles`, `crate.admin`, may also open and delete files, each of which is recorded. `console.cors_origins` are the origins of the console, and `console.audit_retention` is how long the audit log is kept.
 - `web/`, the web console of that API, in English and Chinese: what each app and purpose stores and the uploads of the last 30 days, an app's files with filters, everything about one, opening, downloading and deleting it with a warning and a reason, how the apps are configured, in words, and the audit log. It is a static site with an nginx image of its own, whose `CRATE_FILES` names the origins that images are shown from, and [bridge](https://github.com/luminyra/bridge) can embed it.
 - The reason `operator` of `file.deleted`, for a file that an operator deleted. It comes only from the console's API; a receiver that acts on certain reasons may want to know it.

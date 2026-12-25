@@ -52,10 +52,14 @@ func (h openFile) Handle(ctx context.Context, c OpenFile) (Opened, error) {
 		return Opened{}, err
 	}
 	out := Opened{URL: a.URL, ExpiresAt: a.ExpiresAt, Variants: map[string]string{}}
-	p := s.Apps[st.App].Purposes[st.Purpose]
-	for _, name := range p.Variants {
-		if s.Variants != nil && p.HasVariant(name, st.ContentType) {
-			out.Variants[name] = s.Variants.Address(st, name, a.ExpiresAt)
+	app, err := s.Apps.App(st.App)
+	if err != nil {
+		return Opened{}, err
+	}
+	p := app.Purposes[st.Purpose]
+	if s.Variants != nil && file.Image(st.ContentType) {
+		for _, v := range p.Variants {
+			out.Variants[v.Name] = s.Variants.Address(st, v, a.ExpiresAt)
 		}
 	}
 	return out, audit.Record(ctx, s.Audit, audit.OpenFile, st, st.Status, strings.TrimSpace(c.Reason))

@@ -1,6 +1,6 @@
 // Package s3test is an object storage in the test's own process that speaks as
 // much of the S3 protocol as crate and its clients use: PUT, GET, HEAD and
-// DELETE of whole objects, and multipart uploads, in one bucket. It checks what
+// DELETE of whole objects, and multipart uploads, in two buckets. It checks what
 // a real one enforces of a presigned request, its signature over the size, the
 // type and the checksum, and its expiry, so that tests need no S3 server.
 package s3test
@@ -28,9 +28,11 @@ import (
 	"github.com/luminyra/silo"
 )
 
-// The bucket and the credentials of every Server.
+// The buckets and the credentials of every Server. What is in Other has its name
+// and a colon before its key.
 const (
 	Bucket          = "files"
+	Other           = "archive"
 	AccessKeyID     = "test-key-id"
 	SecretAccessKey = "test-secret"
 	Region          = "auto"
@@ -126,6 +128,11 @@ func (s *Server) Requests() []string {
 // ServeHTTP answers a request for an object.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key, ok := strings.CutPrefix(r.URL.Path, "/"+Bucket+"/")
+	if !ok {
+		if key, ok = strings.CutPrefix(r.URL.Path, "/"+Other+"/"); ok {
+			key = Other + ":" + key
+		}
+	}
 	if !ok || key == "" {
 		refuse(w, http.StatusNotFound, "NoSuchBucket")
 		return
@@ -322,11 +329,14 @@ func authorized(cfg silo.Config, key string, r *http.Request) error {
 		return errors.New("expired")
 	}
 	cfg.Now = func() time.Time { return at }
+	if strings.HasPrefix(key, Other+":") {
+		cfg.Bucket = Other
+	}
 	client, err := silo.New(cfg)
 	if err != nil {
 		return err
 	}
-	want, err := presign(client, key, ttl, r, q)
+	want, err := presign(client, strings.TrimPrefix(key, Other+":"), ttl, r, q)
 	if err != nil {
 		return err
 	}

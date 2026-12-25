@@ -34,6 +34,7 @@ import (
 	cratesdk "github.com/luminyra/crate/sdk"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/seal"
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/silo"
 	"github.com/nats-io/nats-server/v2/server"
 	natsgo "github.com/nats-io/nats.go"
@@ -155,6 +156,53 @@ func (r *receiver) wait(t testing.TB, want string) {
 	})
 }
 
+// fakeWard serves what crate asks ward for over HTTP: its keys, the names of
+// its apps, and whether a secret key, sk_<app>, is one of an app's.
+type fakeWard struct {
+	*httptest.Server
+	mu   sync.Mutex
+	apps map[string]string // their names by ID.
+	down bool
+}
+
+func newWard(t testing.TB, keys http.Handler) *fakeWard {
+	t.Helper()
+	w := &fakeWard{apps: map[string]string{"shop": "Shop", "blog": "", "news": "News", consoleApp: "Console"}}
+	mux := http.NewServeMux()
+	mux.Handle("GET /.well-known/jwks.json", keys)
+	mux.HandleFunc("GET /oauth2/apps", func(rw http.ResponseWriter, r *http.Request) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.down {
+			http.Error(rw, "down", http.StatusBadGateway)
+			return
+		}
+		found := []map[string]string{}
+		for _, id := range r.URL.Query()["app_id"] {
+			if name, ok := w.apps[id]; ok {
+				found = append(found, map[string]string{"app_id": id, "name": name, "icon_url": "https://ward.test/" + id + "/128.png"})
+			}
+		}
+		_ = json.NewEncoder(rw).Encode(map[string]any{"apps": found})
+	})
+	mux.HandleFunc("POST /oauth2/revoke", func(rw http.ResponseWriter, r *http.Request) {
+		if app := r.PostFormValue("client_id"); r.PostFormValue("client_secret") != "sk_"+app {
+			rw.WriteHeader(http.StatusUnauthorized)
+			_, _ = rw.Write([]byte(`{"error":"invalid_client"}`))
+		}
+	})
+	w.Server = httptest.NewServer(mux)
+	t.Cleanup(w.Close)
+	return w
+}
+
+// stop has ward answer nothing about apps, or answer again.
+func (w *fakeWard) stop(down bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.down = down
+}
+
 // env is a running crate with its dependencies.
 type env struct {
 	t          testing.TB
@@ -170,6 +218,7 @@ type env struct {
 	log        *logBuffer
 	config     string // the path of the configuration
 	wardHook   hail.Secret
+	ward       *fakeWard
 }
 
 // start runs crate for the apps shop and blog, whose users ward keeps in one
@@ -182,16 +231,17 @@ cors_origins = ["https://console.test"]
 `)
 }
 
-// startWith is start with more settings, in place of the console's.
-func startWith(t testing.TB, settings string) *env {
+// startWith is start with more settings, in place of the console's, and moved,
+// more of the file that crate import reads.
+func startWith(t testing.TB, settings string, moved ...string) *env {
 	t.Helper()
 	nats := newNATS(t)
 	nats.start(t)
-	return startOn(t, nats, settings)
+	return startOn(t, nats, settings, moved...)
 }
 
 // startOn is startWith on a NATS server that need not have started.
-func startOn(t testing.TB, nats *natsServer, settings string) *env {
+func startOn(t testing.TB, nats *natsServer, settings string, moved ...string) *env {
 	t.Helper()
 	natsURL, s3 := nats.url(), bucket(t)
 	signingKey, err := seal.GenerateKey("EdDSA")
@@ -206,10 +256,8 @@ func startOn(t testing.TB, nats *natsServer, settings string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwks := httptest.NewServer(ring.Handler(time.Minute))
-	t.Cleanup(jwks.Close)
 
-	e := &env{t: t, signer: signer, hook: &receiver{}, log: &logBuffer{}, wardHook: hail.NewSecret(), s3Secret: s3.SecretAccessKey}
+	e := &env{t: t, ward: newWard(t, ring.Handler(time.Minute)), signer: signer, hook: &receiver{}, log: &logBuffer{}, wardHook: hail.NewSecret(), s3Secret: s3.SecretAccessKey}
 	if e.s3, err = silo.New(s3); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +283,7 @@ func startOn(t testing.TB, nats *natsServer, settings string) *env {
 		imgproxy = fmt.Sprintf("[imgproxy]\nurl = %q\nkey = %q\nsalt = %q\n", u, os.Getenv("CRATE_TEST_IMGPROXY_KEY"), os.Getenv("CRATE_TEST_IMGPROXY_SALT"))
 	}
 	e.database = casktest.URL(t, "CRATE_TEST_DATABASE_URL")
-	config := fmt.Sprintf(`
+	old := fmt.Sprintf(`
 [[apps]]
 id = "shop"
 keys = ["%[1]s"]
@@ -247,7 +295,7 @@ name = "avatar"
 uploaders = ["users", "machines"]
 downloads = "app"
 types = { "image/png" = 20971520 }
-%[13]s
+%[5]s
 
 [[apps.purposes]]
 name = "contract"
@@ -267,25 +315,31 @@ uploaders = ["users"]
 downloads = "app"
 types = { "image/png" = 1048576 }
 
+%[6]s`, shopKey, blogKey, hooks.URL, hookSecret.Encode(), variants, strings.Join(moved, "\n"))
+	config := fmt.Sprintf(`
+[secrets]
+key = "%[1]s"
+
 [auth]
-issuer = "%[5]s"
-jwks_url = "%[6]s"
+issuer = "%[2]s"
+jwks_url = "%[3]s/.well-known/jwks.json"
 
 [ward.events]
 enabled = true
 
 [ward.webhook]
-secrets = ["%[7]s"]
+secrets = ["%[4]s"]
 
 [database]
-url = "%[8]s"
+url = "%[5]s"
 
 [storage]
-endpoint = "%[9]s"
-region = "%[10]s"
-bucket = "%[11]s"
-access_key_id = "%[12]s"
-secret_access_key = "%[14]s"
+endpoint = "%[6]s"
+region = "%[7]s"
+bucket = "%[8]s"
+buckets = ["archive"]
+access_key_id = "%[9]s"
+secret_access_key = "%[10]s"
 path_style = true
 
 [upload]
@@ -296,14 +350,14 @@ part_size = 5242880
 interval = "100ms"
 
 [nats]
-url = "%[15]s"
+url = "%[11]s"
 
 [events]
 enabled = true
 interval = "50ms"
 
 [webhooks]
-allow_private_networks = true
+allow_networks = ["127.0.0.1/32"]
 
 [http]
 addr = "127.0.0.1:0"
@@ -320,11 +374,19 @@ level = "debug"
 [lifecycle]
 shutdown_timeout = "10s"
 
-%[16]s`, shopKey, blogKey, hooks.URL, hookSecret.Encode(), issuer, jwks.URL, e.wardHook.Encode(), e.database,
-		s3.Endpoint, s3.Region, s3.Bucket, s3.AccessKeyID, variants, s3.SecretAccessKey, natsURL, imgproxy+settings)
-	e.config = filepath.Join(t.TempDir(), "crate.toml")
-	if err := os.WriteFile(e.config, []byte(config), 0o600); err != nil {
-		t.Fatal(err)
+%[12]s`, safe.GenerateKey(), issuer, e.ward.URL, e.wardHook.Encode(), e.database, s3.Endpoint, s3.Region, s3.Bucket, s3.AccessKeyID, s3.SecretAccessKey,
+		natsURL, imgproxy+settings)
+	dir := t.TempDir()
+	e.config = filepath.Join(dir, "crate.toml")
+	before := filepath.Join(dir, "old.toml")
+	for path, text := range map[string]string{e.config: config, before: old} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var said strings.Builder
+	if err := crate.Import(t.Context(), []string{before, "-yes", "-config", e.config}, e.options(), &said); err != nil {
+		t.Fatalf("import: %v\n%s", err, said.String())
 	}
 	e.run()
 	if e.nc, err = natsgo.Connect(natsURL, natsgo.RetryOnFailedConnect(true), natsgo.MaxReconnects(-1), natsgo.ReconnectWait(100*time.Millisecond)); err != nil {
@@ -337,6 +399,10 @@ shutdown_timeout = "10s"
 	return e
 }
 
+func (e *env) options() crate.Options {
+	return crate.Options{Version: "test", Log: e.log, Lookup: func(string) (string, bool) { return "", false }}
+}
+
 // run starts crate with the configuration of e until the test ends.
 func (e *env) run() {
 	t := e.t
@@ -344,9 +410,9 @@ func (e *env) run() {
 	ctx, cancel := context.WithCancel(context.Background())
 	started, done := make(chan map[string]net.Addr, 1), make(chan error, 1)
 	go func() {
-		done <- crate.Run(ctx, []string{"-config", e.config}, crate.Options{
-			Version: "test", Log: e.log, Lookup: func(string) (string, bool) { return "", false }, Started: func(a map[string]net.Addr) { started <- a },
-		})
+		o := e.options()
+		o.Started = func(a map[string]net.Addr) { started <- a }
+		done <- crate.Run(ctx, []string{"-config", e.config}, o)
 	}()
 	select {
 	case e.addrs = <-started:

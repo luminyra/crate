@@ -2,11 +2,15 @@ package console
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/luminyra/crate/internal/application/audit"
+	"github.com/luminyra/crate/internal/application/files"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/wake"
 )
@@ -16,25 +20,30 @@ import (
 type GetOverview struct{ App string }
 
 func (s *Service) overview(ctx context.Context, q GetOverview) (Overview, error) {
-	apps := s.Apps
+	ids := s.Apps.IDs()
 	if q.App != "" {
-		app, err := s.App(q.App)
-		if err != nil {
-			return Overview{}, err
-		}
-		apps = []App{app}
+		ids = []string{q.App}
 	}
-	ids := make([]string, len(apps))
-	for i, a := range apps {
-		ids[i] = a.ID
+	if len(ids) == 0 {
+		ids = []string{""} // of no app.
 	}
 	held, err := s.Store.Totals(ctx, ids)
 	if err != nil {
 		return Overview{}, err
 	}
 	out := Overview{Days: make([]Day, Days)}
-	for _, a := range apps {
-		out.Apps = append(out.Apps, holds(a, held))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		app, err := s.App(id)
+		if errors.Is(err, file.ErrUnknownApp) && q.App == "" {
+			continue // deleted since.
+		}
+		if err != nil {
+			return Overview{}, err
+		}
+		out.Apps = append(out.Apps, holds(id, app, held))
 	}
 	first := s.now().Truncate(24*time.Hour).AddDate(0, 0, 1-Days)
 	days, err := s.Store.UploadDays(ctx, ids, first)
@@ -58,17 +67,17 @@ func (s *Service) overview(ctx context.Context, q GetOverview) (Overview, error)
 	return out, nil
 }
 
-// holds adds up what the files of a hold, by the purposes of its
-// configuration and then by any other that has files.
-func holds(a App, held []Held) AppHeld {
-	out := AppHeld{App: a.ID}
+// holds adds up what the files of the app id hold, by its purposes and then by
+// any other that has files.
+func holds(id string, a files.App, held []Held) AppHeld {
+	out := AppHeld{App: id}
 	index := map[string]int{}
-	for i, p := range a.Purposes {
-		index[p.Name] = i
-		out.Purposes = append(out.Purposes, Held{App: a.ID, Purpose: p.Name, Configured: true})
+	for i, name := range slices.Sorted(maps.Keys(a.Purposes)) {
+		index[name] = i
+		out.Purposes = append(out.Purposes, Held{App: id, Purpose: name, Configured: true})
 	}
 	for _, h := range held {
-		if h.App != a.ID {
+		if h.App != id {
 			continue
 		}
 		out.Files += h.Files
@@ -162,7 +171,7 @@ func (s *Service) file(ctx context.Context, q GetFile) (Detail, error) {
 		return Detail{}, err
 	}
 	out := Detail{File: f.State()}
-	out.Purpose, out.Configured = app.Purpose(out.File.Purpose)
+	out.Purpose, out.Configured = app.Purposes[out.File.Purpose]
 	u, err := s.Store.Uploader(ctx, q.App, out.File.Uploader, s.now())
 	out.UploaderDeleted = u.Deleted
 	return out, err

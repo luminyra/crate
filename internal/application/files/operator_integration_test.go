@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -40,13 +39,7 @@ func (f *fixture) operators() *console.Service {
 	}
 	f.s.Audit = log
 	c := &console.Service{Store: persistence.New(f.db), Audit: log, KeepAudit: 365 * 24 * time.Hour, Now: f.now}
-	for _, id := range []string{"shop", "blog"} {
-		app := console.App{ID: id, Limits: f.s.Apps[id].Limits}
-		for _, name := range slices.Sorted(maps.Keys(f.s.Apps[id].Purposes)) {
-			app.Purposes = append(app.Purposes, console.Purpose{Purpose: f.s.Apps[id].Purposes[name]})
-		}
-		c.Apps = append(c.Apps, app)
-	}
+	c.Apps = f.s.Apps.(served)
 	return c
 }
 
@@ -106,11 +99,11 @@ func TestOverview(t *testing.T) {
 		}
 	}
 	o := f.overview(c, "")
-	if len(o.Apps) != 2 || o.Apps[0].Usage != (file.Usage{Files: 2, Bytes: 18}) || o.Apps[1].Usage != (file.Usage{Files: 1, Bytes: 13}) {
+	if len(o.Apps) != 2 || o.Apps[1].Usage != (file.Usage{Files: 2, Bytes: 18}) || o.Apps[0].Usage != (file.Usage{Files: 1, Bytes: 13}) {
 		t.Errorf("%+v", o.Apps)
 	}
 	purposes := map[string]console.Held{}
-	for _, p := range o.Apps[0].Purposes {
+	for _, p := range o.Apps[1].Purposes {
 		purposes[p.Purpose] = p
 	}
 	if len(purposes) != 4 || purposes["photo"].Usage != (file.Usage{Files: 1, Bytes: 7}) || purposes["secret"].Bytes != 11 || purposes["draft"].Files != 0 || !purposes["draft"].Configured {
@@ -131,7 +124,9 @@ func TestOverview(t *testing.T) {
 	// purpose is gone from the configuration and still holds files.
 	f.advance(25 * time.Hour)
 	f.cleanUp()
-	c.Apps[0].Purposes = c.Apps[0].Purposes[:1]
+	app := f.s.Apps.(served)["shop"]
+	app.Purposes = map[string]file.Purpose{"draft": app.Purposes["draft"]}
+	c.Apps = served{"shop": app, "blog": app}
 	o = f.overview(c, "shop")
 	if got := o.Days[console.Days-2].Uploads; got != (console.Uploads{All: 5, Completed: 3, Abandoned: 2, Bytes: 23}) || o.Days[console.Days-1].All != 0 {
 		t.Errorf("the day before: %+v", got)
@@ -141,7 +136,7 @@ func TestOverview(t *testing.T) {
 	}
 	// It is no part of the last 30 days for good, nor kept.
 	f.advance(100 * 24 * time.Hour)
-	if o := f.overview(c, ""); o.Total.All != 0 || o.Apps[0].Files != 2 {
+	if o := f.overview(c, ""); o.Total.All != 0 || o.Apps[1].Files != 2 {
 		t.Errorf("%+v", o)
 	}
 	if err := c.Housekeep(f.ctx); err != nil {
@@ -346,9 +341,9 @@ func TestSearch(t *testing.T) {
 	f := setUp(t)
 	c := f.operators()
 	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	if _, err := f.db.Exec(f.ctx, `INSERT INTO files (app_id, key, uploader, purpose, content_type, size, status, created_at, upload_until, completed_at, deleted_at, version)
+	if _, err := f.db.Exec(f.ctx, `INSERT INTO files (app_id, key, uploader, purpose, content_type, size, status, bucket, created_at, upload_until, completed_at, deleted_at, version)
 		SELECT CASE WHEN i % 10 = 0 THEN 'blog' ELSE 'shop' END, 'u' || i % 7 || '/K' || i, 'u' || i % 7, (ARRAY['photo', 'report', 'gone'])[1 + i % 3],
-			(ARRAY['image/png', 'image/jpeg', 'application/pdf', 'imagery/x'])[1 + i % 4], 1 + i % 13, (ARRAY['ready', 'ready', 'pending', 'ready', 'deleted'])[1 + i % 5],
+			(ARRAY['image/png', 'image/jpeg', 'application/pdf', 'imagery/x'])[1 + i % 4], 1 + i % 13, (ARRAY['ready', 'ready', 'pending', 'ready', 'deleted'])[1 + i % 5], 'files',
 			-- Three at an instant.
 			'2026-12-01Z'::timestamptz + (i / 3) * interval '1 hour', '2027-01-01Z', '2026-12-02Z', NULL, 1 FROM generate_series(1, 300) i`); err != nil {
 		t.Fatal(err)

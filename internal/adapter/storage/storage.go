@@ -1,6 +1,7 @@
-// Package storage is crate's object storage: one bucket of an S3-compatible
+// Package storage is crate's object storage: buckets of an S3-compatible
 // service, such as Amazon S3, Cloudflare R2, SeaweedFS or RustFS, with
-// github.com/luminyra/silo. The file of an app is at <app>/<key>. Uploads and
+// github.com/luminyra/silo. The file of an app is at <app>/<key> of the bucket
+// that it was uploaded to. Uploads and
 // downloads go to the storage directly, at the addresses that this package
 // signs.
 package storage
@@ -24,6 +25,8 @@ const finishTimeout = 5 * time.Minute
 // Config sets up the storage.
 type Config struct {
 	silo.Config
+	// Buckets are more buckets than Bucket, with the same credentials.
+	Buckets []string
 	// PublicEndpoint is where clients reach the storage, when it is not
 	// Endpoint: the addresses are signed for it.
 	PublicEndpoint string
@@ -38,22 +41,41 @@ type Config struct {
 // Storage signs the addresses of uploads and downloads, and assembles, looks
 // at and removes files.
 type Storage struct {
+	buckets       map[string]bucket
+	timeout       time.Duration
+	ttl, lifetime time.Duration
+}
+
+// bucket is a client of one bucket.
+type bucket struct {
 	client *silo.Client
 	// uploads signs for the public endpoint, also what operators read, and downloads does so at the
 	// start of the current window, so that every address of a file is the same
 	// within it. They send no requests.
 	uploads, downloads *silo.Client
-	timeout            time.Duration
-	ttl, lifetime      time.Duration
 }
 
 var _ files.Storage = (*Storage)(nil)
 
 // New returns the storage of cfg.
 func New(cfg Config) (*Storage, error) {
+	s := &Storage{buckets: map[string]bucket{}, timeout: cfg.Timeout, ttl: cfg.Lifetime + cfg.Window, lifetime: cfg.Lifetime}
+	for _, name := range append([]string{cfg.Bucket}, cfg.Buckets...) {
+		one := cfg
+		one.Bucket = name
+		b, err := open(one)
+		if err != nil {
+			return nil, err
+		}
+		s.buckets[name] = b
+	}
+	return s, nil
+}
+
+func open(cfg Config) (bucket, error) {
 	client, err := silo.New(cfg.Config)
 	if err != nil {
-		return nil, err
+		return bucket{}, err
 	}
 	public := cfg.Config
 	if cfg.PublicEndpoint != "" {
@@ -61,7 +83,7 @@ func New(cfg Config) (*Storage, error) {
 	}
 	uploads, err := silo.New(public)
 	if err != nil {
-		return nil, fmt.Errorf("public_endpoint: %w", err)
+		return bucket{}, fmt.Errorf("public_endpoint: %w", err)
 	}
 	now := cfg.Now
 	if now == nil {
@@ -69,20 +91,37 @@ func New(cfg Config) (*Storage, error) {
 	}
 	public.Now = func() time.Time { return now().UTC().Truncate(cfg.Window) }
 	downloads, err := silo.New(public)
-	if err != nil {
-		return nil, err
+	return bucket{client: client, uploads: uploads, downloads: downloads}, err
+}
+
+// Has implements files.Storage.
+func (s *Storage) Has(name string) bool {
+	_, ok := s.buckets[name]
+	return ok
+}
+
+// of returns the bucket of a file. It fails for one that the configuration does
+// not list any more, whose files are out of reach until it does again.
+func (s *Storage) of(st file.State) (bucket, error) {
+	b, ok := s.buckets[st.Bucket]
+	if !ok {
+		return bucket{}, fmt.Errorf("%w: the bucket %q of the file is not in the configuration", file.ErrUnavailable, st.Bucket)
 	}
-	return &Storage{client: client, uploads: uploads, downloads: downloads, timeout: cfg.Timeout, ttl: cfg.Lifetime + cfg.Window, lifetime: cfg.Lifetime}, nil
+	return b, nil
 }
 
 // PartAddress signs a PUT of exactly the size of p, which the storage then
 // enforces, and for a file sent with one request, of its type and checksum.
 func (s *Storage) PartAddress(st file.State, p file.Part, ttl time.Duration) (files.Address, error) {
+	b, err := s.of(st)
+	if err != nil {
+		return files.Address{}, err
+	}
 	if st.Multipart() {
-		a, err := s.uploads.Upload(st.String(), st.UploadID).PresignPart(p.Number, p.Size, ttl)
+		a, err := b.uploads.Upload(st.String(), st.UploadID).PresignPart(p.Number, p.Size, ttl)
 		return address(a), err
 	}
-	a, err := s.uploads.PresignPut(st.String(), p.Size, ttl, silo.PutOptions{ContentType: st.ContentType, ChecksumSHA256: st.SHA256})
+	a, err := b.uploads.PresignPut(st.String(), p.Size, ttl, silo.PutOptions{ContentType: st.ContentType, ChecksumSHA256: st.SHA256})
 	return address(a), err
 }
 
@@ -94,7 +133,11 @@ func (s *Storage) DownloadAddress(st file.State, shared bool) (files.Address, er
 	if shared {
 		scope = "public"
 	}
-	a, err := s.downloads.PresignGet(st.String(), s.ttl, silo.ResponseHeaders{
+	b, err := s.of(st)
+	if err != nil {
+		return files.Address{}, err
+	}
+	a, err := b.downloads.PresignGet(st.String(), s.ttl, silo.ResponseHeaders{
 		ContentType: st.ContentType, ContentDisposition: disposition(st, media(st)),
 		CacheControl: fmt.Sprintf("%s, max-age=%d, immutable", scope, int64(s.lifetime/time.Second)),
 	})
@@ -123,7 +166,11 @@ func disposition(st file.State, inline bool) string {
 // A browser shows PDFs too, in a viewer that keeps them apart from the page.
 func (s *Storage) OperatorAddress(st file.State, attachment bool, ttl time.Duration) (files.Address, error) {
 	inline := !attachment && (media(st) || st.ContentType == "application/pdf")
-	a, err := s.uploads.PresignGet(st.String(), ttl, silo.ResponseHeaders{
+	b, err := s.of(st)
+	if err != nil {
+		return files.Address{}, err
+	}
+	a, err := b.uploads.PresignGet(st.String(), ttl, silo.ResponseHeaders{
 		ContentType: st.ContentType, ContentDisposition: disposition(st, inline), CacheControl: "private, no-store",
 	})
 	return address(a), err
@@ -135,9 +182,13 @@ func address(p silo.Presigned) files.Address {
 
 // Start starts a multipart upload.
 func (s *Storage) Start(ctx context.Context, st file.State) (string, error) {
+	b, err := s.of(st)
+	if err != nil {
+		return "", err
+	}
 	call, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	u, err := s.client.CreateUpload(call, st.String(), silo.PutOptions{ContentType: st.ContentType})
+	u, err := b.client.CreateUpload(call, st.String(), silo.PutOptions{ContentType: st.ContentType})
 	if err != nil {
 		return "", unavailable(ctx, err)
 	}
@@ -147,9 +198,13 @@ func (s *Storage) Start(ctx context.Context, st file.State) (string, error) {
 // Finish assembles the parts that the storage lists, once they are exactly
 // those that the file was cut into.
 func (s *Storage) Finish(ctx context.Context, st file.State) error {
+	b, err := s.of(st)
+	if err != nil {
+		return err
+	}
 	call, cancel := context.WithTimeout(ctx, finishTimeout)
 	defer cancel()
-	u := s.client.Upload(st.String(), st.UploadID)
+	u := b.client.Upload(st.String(), st.UploadID)
 	parts, err := u.Parts(call)
 	if errors.Is(err, silo.ErrNotFound) {
 		return nil
@@ -173,19 +228,27 @@ func (s *Storage) Finish(ctx context.Context, st file.State) error {
 
 // Abort discards a multipart upload.
 func (s *Storage) Abort(ctx context.Context, st file.State) error {
+	b, err := s.of(st)
+	if err != nil {
+		return err
+	}
 	call, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	if err := s.client.Upload(st.String(), st.UploadID).Abort(call); err != nil && !errors.Is(err, silo.ErrNotFound) {
+	if err := b.client.Upload(st.String(), st.UploadID).Abort(call); err != nil && !errors.Is(err, silo.ErrNotFound) {
 		return unavailable(ctx, err)
 	}
 	return nil
 }
 
 // Head returns what is at the key of a file.
-func (s *Storage) Head(ctx context.Context, id file.ID) (files.Object, error) {
+func (s *Storage) Head(ctx context.Context, st file.State) (files.Object, error) {
+	b, err := s.of(st)
+	if err != nil {
+		return files.Object{}, err
+	}
 	call, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	info, err := s.client.Head(call, id.String())
+	info, err := b.client.Head(call, st.String())
 	if errors.Is(err, silo.ErrNotFound) {
 		return files.Object{}, file.ErrNotUploaded
 	}
@@ -196,10 +259,14 @@ func (s *Storage) Head(ctx context.Context, id file.ID) (files.Object, error) {
 }
 
 // Remove removes what is at the key of a file.
-func (s *Storage) Remove(ctx context.Context, id file.ID) error {
+func (s *Storage) Remove(ctx context.Context, st file.State) error {
+	b, err := s.of(st)
+	if err != nil {
+		return err
+	}
 	call, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	if err := s.client.Delete(call, id.String()); err != nil {
+	if err := b.client.Delete(call, st.String()); err != nil {
 		return unavailable(ctx, err)
 	}
 	return nil

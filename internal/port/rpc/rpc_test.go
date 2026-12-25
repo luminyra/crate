@@ -11,6 +11,7 @@ import (
 
 	"github.com/luminyra/crate/internal/application/console"
 	"github.com/luminyra/crate/internal/application/files"
+	"github.com/luminyra/crate/internal/application/settings"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/seal/pass"
 	"github.com/luminyra/silo"
@@ -36,8 +37,30 @@ func reason(err error) string {
 	return ""
 }
 
+// served are the keys of the apps that are served; one without any cannot be.
+type served map[string][]string
+
+func (s served) Serve(app string) error {
+	switch keys, ok := s[app]; {
+	case !ok:
+		return file.ErrUnknownApp
+	case len(keys) == 0:
+		return file.ErrAppUnusable
+	}
+	return nil
+}
+
+func (s served) Key(digest string) (string, bool) {
+	for app, keys := range s {
+		if slices.ContainsFunc(keys, func(k string) bool { return settings.Digest(k) == digest }) {
+			return app, true
+		}
+	}
+	return "", false
+}
+
 func TestKeys(t *testing.T) {
-	a := NewAuth(map[string][]string{"shop": {"crate_sk_old", shopKey}, "blog": {blogKey}}, nil)
+	a := &Auth{Apps: served{"shop": {"crate_sk_old", shopKey}, "blog": {blogKey}}}
 	for key, app := range map[string]string{shopKey: "shop", "crate_sk_old": "shop", blogKey: "blog"} {
 		ctx, err := a.Authenticate(t.Context(), "Bearer "+key)
 		if err != nil {
@@ -74,7 +97,7 @@ func TestGatewayIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return NewAuth(map[string][]string{"shop": {shopKey}}, v)
+		return &Auth{Apps: served{"shop": {shopKey}}, Verifier: v}
 	}
 	signer, err := pass.NewSigner(pass.SignerConfig{Secret: secret})
 	if err != nil {

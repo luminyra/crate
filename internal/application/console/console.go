@@ -6,10 +6,12 @@ package console
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/luminyra/crate/internal/application/files"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/wake"
 	"github.com/luminyra/writ"
@@ -30,44 +32,19 @@ const (
 	scan = 5000
 )
 
-// App is what operators see of an app's configuration. It holds no secret.
-type App struct {
-	ID       string
-	Name     string
-	Purposes []Purpose
-	Limits   file.Limits
-	// WebhookHost is that of the app's endpoint, when it is enabled.
-	WebhookHost string
-}
-
-// Purpose returns the purpose called name.
-func (a App) Purpose(name string) (Purpose, bool) {
-	i := slices.IndexFunc(a.Purposes, func(p Purpose) bool { return p.Name == name })
-	if i < 0 {
-		return Purpose{}, false
-	}
-	return a.Purposes[i], true
-}
-
-// Purpose is a purpose of an app, with how its variants are made.
-type Purpose struct {
-	file.Purpose
-	Made []Variant
-}
-
-// Variant says how a variant of an image is made.
-type Variant struct {
-	Name, Resize  string
-	Width, Height int
-	Format        string
-	Quality       int
+// Apps are the apps that crate has at the moment, those that are turned off
+// among them.
+type Apps interface {
+	files.Apps
+	// IDs lists them.
+	IDs() []string
 }
 
 // Held is what the completed files of a purpose hold.
 type Held struct {
 	App, Purpose string
 	file.Usage
-	// Configured says that the configuration has the purpose.
+	// Configured says that the app still has the purpose.
 	Configured bool
 }
 
@@ -154,11 +131,11 @@ type Page struct {
 	Next  Position
 }
 
-// Detail is a file with what its app's configuration and its uploader add.
+// Detail is a file with what its app's settings and its uploader add.
 type Detail struct {
 	File file.State
-	// Purpose is that of the configuration, when Configured says it has it.
-	Purpose         Purpose
+	// Purpose is that of the app, when Configured says that it still has it.
+	Purpose         file.Purpose
 	Configured      bool
 	UploaderDeleted bool
 }
@@ -194,8 +171,7 @@ type Auditor interface {
 // Service is the use cases.
 type Service struct {
 	Store Store
-	// Apps are the apps of the configuration, in its order.
-	Apps  []App
+	Apps  Apps
 	Audit Auditor
 	// KeepAudit is how long audit events are kept; zero is for good.
 	KeepAudit time.Duration
@@ -240,13 +216,14 @@ func (s *Service) now() time.Time {
 	return time.Now().UTC()
 }
 
-// App returns the app id, or file.ErrUnknownApp.
-func (s *Service) App(id string) (App, error) {
-	i := slices.IndexFunc(s.Apps, func(a App) bool { return a.ID == id })
-	if i < 0 {
-		return App{}, file.ErrUnknownApp
+// App returns the rules of the app id, or file.ErrUnknownApp. Of one whose rules
+// cannot be read there are none, and its files can be read all the same.
+func (s *Service) App(id string) (files.App, error) {
+	a, err := s.Apps.App(id)
+	if errors.Is(err, file.ErrAppUnusable) {
+		err = nil
 	}
-	return s.Apps[i], nil
+	return a, err
 }
 
 // Housekeep drops counters of days and audit events that are old.

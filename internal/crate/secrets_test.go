@@ -27,17 +27,7 @@ nats.url = "nats://nats:hunter2@127.0.0.1:1"
 storage = { endpoint = "http://127.0.0.1:1", bucket = "files", access_key_id = "id", secret_access_key = "storage-secret" }
 imgproxy = { url = "https://img.test", key = "00112233445566778899aabbccddeeff", salt = "ffeeddccbbaa99887766554433221100" }
 
-[[apps]]
-id = "shop"
-keys = ["crate_sk_ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
-limits = { daily_uploads = 10, daily_bytes = 1000 }
-webhook = { enabled = true, url = "https://user:hunter2@shop.test/hook", secrets = ["whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"] }
-
-[[apps.purposes]]
-name = "avatar"
-uploaders = ["users"]
-downloads = "app"
-types = { "image/png" = 100 }
+secrets = { key = "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=", previous = { "0" = "b29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb28=" } }
 `,
 		Run: func(ctx context.Context, args []string, out io.Writer) error {
 			return Run(ctx, args, Options{Log: out, Lookup: noVars})

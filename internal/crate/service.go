@@ -15,9 +15,13 @@ import (
 	"github.com/luminyra/conf"
 	adminv1 "github.com/luminyra/crate/api/gen/go/crate/admin/v1"
 	cratev1 "github.com/luminyra/crate/api/gen/go/crate/v1"
+	"github.com/luminyra/crate/internal/adapter/endpoints"
+	"github.com/luminyra/crate/internal/adapter/live"
+	"github.com/luminyra/crate/internal/adapter/persistence"
 	"github.com/luminyra/crate/internal/adapter/persistence/migrations"
 	"github.com/luminyra/crate/internal/application/console"
 	"github.com/luminyra/crate/internal/application/files"
+	"github.com/luminyra/crate/internal/application/settings"
 	"github.com/luminyra/crate/internal/port/rpc"
 	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/dove/outbox"
@@ -28,11 +32,12 @@ import (
 	"github.com/luminyra/obs/oteltrans"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
+	"github.com/luminyra/seal/safe"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/trans"
 	"github.com/luminyra/trans/rest"
 	"github.com/luminyra/trans/rpc/mw"
-	wardsdk "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/ward/sdk/apps"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -74,7 +79,7 @@ func (s *Service) Run(ctx context.Context) error { return s.lifecycle.Run(ctx) }
 func registerService(c *ioc.Container) {
 	c.Provide(func(c *ioc.Container) (*Service, error) {
 		cfg, logger, db := c.Need[Config](), c.Need[*slog.Logger](), c.Need[*cask.DB]()
-		service := c.Need[*files.Service]()
+		service, use := c.Need[*files.Service](), c.Need[*live.Settings]()
 		life := cfg.Lifecycle
 		life.Logger = logger
 		announcer := c.Need[membership]().announcer
@@ -100,7 +105,7 @@ func registerService(c *ioc.Container) {
 		if !cfg.Internal.Disabled {
 			internal := lifecycle.InternalServer(cfg.Internal.Addr, map[string]http.Handler{
 				"GET /metrics":                  c.Need[*telemetry.Instruments]().PrometheusHandler(),
-				"POST " + cfg.Ward.Webhook.Path: s.webhook,
+				"POST " + cfg.Ward.Webhook.Path: loaded(use, s.webhook),
 			})
 			addrs["internal"] = internal.Addr
 			lifecycle.Add(srv.Serve("internal", internal))
@@ -116,6 +121,10 @@ func registerService(c *ioc.Container) {
 		}
 		lifecycle.Add(
 			srv.Hook("migrations", func(ctx context.Context) error { return db.Migrate(ctx, migrations.FS) }, nil),
+			srv.Hook("settings", func(ctx context.Context) error {
+				return loadSettings(ctx, c.Need[*persistence.Store]().Settings(), c.Need[*safe.Keyring](), use, logger)
+			}, nil),
+			srv.Worker("settings-watch", use.Run),
 			srv.Serve("webhooks", dispatcher),
 			srv.Worker("jobs", newJobs(c).run),
 		)
@@ -136,7 +145,7 @@ func registerService(c *ioc.Container) {
 					logger.Info("listening", slog.String("listener", name), slog.String("address", a.String()))
 				}
 			}
-			logger.Info("serving", slog.Any("apps", cfg.AppIDs()))
+			logger.Info("serving", slog.Any("apps", use.On()))
 			if started != nil {
 				started(bound)
 			}
@@ -167,16 +176,29 @@ func addNATS(c *ioc.Container, lifecycle *srv.App) error {
 	return nil
 }
 
+// loaded answers 503 until crate knows its apps: the internal listener is up
+// before the database is ready, and what is of an unknown app is dropped.
+func loaded(use *live.Settings, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if use.Get() == nil {
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // newServer serves crate's API over gRPC and HTTP/JSON.
 func newServer(c *ioc.Container, lifecycle *srv.App) (*rest.Server, error) {
 	cfg, logger := c.Need[Config](), c.Need[*slog.Logger]()
-	auth := rpc.NewAuth(cfg.keys(), c.Need[*wardsdk.Verifier]())
+	auth := &rpc.Auth{Apps: c.Need[*live.Settings](), Verifier: c.Need[*apps.Verifier]()}
 	id := c.Need[membership]().identity
 	var operators *rpc.Operators
 	var httpMiddleware []func(http.Handler) http.Handler
 	crossOrigin := http.NewCrossOriginProtection()
 	if k := cfg.Console; k.App != "" {
-		operators = &rpc.Operators{Verifier: c.Need[consoleVerifier]().Verifier, AdminRoles: k.AdminRoles, ViewerRoles: k.ViewerRoles}
+		operators = &rpc.Operators{Verifier: c.Need[consoleVerifier]().Verifier, AdminRoles: k.AdminRoles, SettingsRoles: k.SettingsRoles, ViewerRoles: k.ViewerRoles}
 		if len(k.CORSOrigins) > 0 {
 			httpMiddleware = append(httpMiddleware, consoleCORS(k.CORSOrigins))
 		}
@@ -208,7 +230,8 @@ func newServer(c *ioc.Container, lifecycle *srv.App) (*rest.Server, error) {
 		return nil, err
 	}
 	if operators != nil {
-		if err := adminv1.RegisterAdminServiceTrans(server.Gateway(), &rpc.Admin{Console: c.Need[*console.Service](), Files: service}); err != nil {
+		admin := &rpc.Admin{Console: c.Need[*console.Service](), Files: service, Settings: c.Need[*settings.Service](), Live: c.Need[*live.Settings]()}
+		if err := adminv1.RegisterAdminServiceTrans(server.Gateway(), admin); err != nil {
 			return nil, err
 		}
 	}
@@ -220,7 +243,7 @@ func newServer(c *ioc.Container, lifecycle *srv.App) (*rest.Server, error) {
 // crate's.
 func consoleCORS(origins []string) func(http.Handler) http.Handler {
 	cors := trans.CORS(trans.CORSConfig{
-		AllowedOrigins: origins, AllowedMethods: []string{http.MethodGet, http.MethodPost},
+		AllowedOrigins: origins, AllowedMethods: []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete},
 		AllowedHeaders: []string{"Authorization", "Content-Type"}, MaxAge: time.Hour,
 	})
 	return func(next http.Handler) http.Handler {
@@ -261,24 +284,8 @@ func eventStream(cfg Events) jetstream.StreamConfig {
 // newDispatcher posts the queued webhooks to the apps' endpoints.
 func newDispatcher(c *ioc.Container) (*hail.Dispatcher, error) {
 	cfg, ins := c.Need[Config](), c.Need[*telemetry.Instruments]()
-	endpoints := cfg.endpoints()
-	sender := &hail.Sender{UserAgent: "crate"}
-	if cfg.Webhooks.AllowPrivateNetworks {
-		// The operator names the URLs; hail's default client refuses internal
-		// addresses.
-		base := http.DefaultTransport.(*http.Transport).Clone()
-		base.MaxIdleConnsPerHost = hail.DefaultInFlight
-		sender.Client = &http.Client{
-			Transport:     base,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
-	}
-	return hail.NewDispatcher(c.Need[*hail.Queue](), hail.ResolverFunc(func(_ context.Context, app string) (hail.Endpoint, error) {
-		if ep, ok := endpoints[app]; ok {
-			return ep, nil
-		}
-		return hail.Endpoint{}, hail.ErrNoEndpoint
-	}), hail.DispatcherConfig{
+	sender := &hail.Sender{UserAgent: "crate", Client: c.Need[*endpoints.Endpoints]().Client()}
+	return hail.NewDispatcher(c.Need[*hail.Queue](), hail.ResolverFunc(c.Need[*live.Settings]().Endpoint), hail.DispatcherConfig{
 		Lifetime: cfg.Webhooks.Lifetime, Timeout: cfg.Webhooks.Timeout, Logger: c.Need[*slog.Logger](), Send: sender.Send,
 		Middleware: []hail.Middleware{otelhail.Middleware(ins)}, Extract: otelhail.Extract(ins), OnOutcome: otelhail.OnOutcome(ins, nil),
 	})

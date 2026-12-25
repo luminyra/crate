@@ -40,7 +40,7 @@ func wardOf(t *testing.T, app, key, here string) *httptest.Server {
 
 // atWard returns the path of the configuration in from, with ward's keys, and
 // so ward, at url.
-func atWard(t *testing.T, from, url, more string) string {
+func atWard(t *testing.T, from, url string) string {
 	t.Helper()
 	raw, err := os.ReadFile(from)
 	if err != nil {
@@ -48,7 +48,7 @@ func atWard(t *testing.T, from, url, more string) string {
 	}
 	text := regexp.MustCompile(`(?m)^jwks_url = .*$`).ReplaceAllLiteralString(string(raw), `jwks_url = "`+url+`/.well-known/jwks.json"`)
 	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte(text+more), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -61,14 +61,14 @@ func wardID(n int) string { return fmt.Sprintf("0193c3b0-0000-7000-8000-%012d", 
 func TestDeleteUsers(t *testing.T) {
 	here, gone, agent, handled := wardID(1), wardID(2), "machine_"+wardID(3), wardID(4)
 	ward := wardOf(t, "shop", "sk_1", here)
-	e := start(t)
+	e := startWith(t, "", "[ward.secret_keys]\nshop = \"sk_1\"\n")
 	files := map[string]fileJSON{}
 	for _, who := range []string{here, gone, agent, handled, "old-name"} {
 		files[who] = e.upload(e.token("shop", who), "avatar", "image/png", pngOf(t, 2, 2))
 	}
 	contract := e.upload(e.token("shop", gone), "contract", "application/pdf", []byte("%PDF-1.7"))
 	other := e.upload(e.token("blog", gone), "avatar", "image/png", pngOf(t, 2, 2))
-	config := atWard(t, e.config, ward.URL, "\n[ward.secret_keys]\nshop = \"sk_1\"\n")
+	config := atWard(t, e.config, ward.URL)
 	run := func(args ...string) (string, error) {
 		var out strings.Builder
 		err := crate.DeleteUsers(t.Context(), append(args, "-config", config), crate.Options{
