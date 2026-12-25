@@ -3,11 +3,11 @@ module github.com/luminyra/crate
 go 1.27.0
 
 require (
-	github.com/luminyra/cask v0.8.1-0.20261225170226-fb9edb56c265
+	github.com/luminyra/cask v0.8.1-0.20261225174731-037a36354a58
 	github.com/luminyra/cask/casktest v0.1.0
-	github.com/luminyra/cask/postgres v0.0.0-20261225170226-fb9edb56c265
-	github.com/luminyra/codec v0.7.0
-	github.com/luminyra/conf v0.6.0
+	github.com/luminyra/cask/postgres v0.0.0-20261225174731-037a36354a58
+	github.com/luminyra/codec v0.7.1-0.20261225164310-46bae9676e8c
+	github.com/luminyra/conf v0.6.1-0.20261225175247-f4a19684f57d
 	github.com/luminyra/conf/consul v0.6.0
 	github.com/luminyra/crate/api v0.1.1-0.20261225175425-6d4c84366d72
 	github.com/luminyra/crate/event v0.1.1-0.20261225175425-25645fd65ab8
@@ -16,7 +16,7 @@ require (
 	github.com/luminyra/disc/consul v0.6.0
 	github.com/luminyra/dove v0.6.0
 	github.com/luminyra/dove/envelope v0.1.1-0.20261225145438-6a4a9a5d2136
-	github.com/luminyra/dove/nats v0.9.0
+	github.com/luminyra/dove/nats v0.9.1-0.20261225175347-7bd5342e9098
 	github.com/luminyra/dove/outbox v0.6.0
 	github.com/luminyra/errs v0.2.0
 	github.com/luminyra/hail v0.10.0
@@ -27,7 +27,7 @@ require (
 	github.com/luminyra/obs/otelresil v0.3.1
 	github.com/luminyra/obs/oteltick v0.1.2
 	github.com/luminyra/obs/oteltrans v0.5.0
-	github.com/luminyra/obs/telemetry v0.10.0
+	github.com/luminyra/obs/telemetry v0.10.1-0.20261225174152-d5a84b641bb4
 	github.com/luminyra/resil v0.8.1
 	github.com/luminyra/seal v0.10.0
 	github.com/luminyra/silo v0.2.1
