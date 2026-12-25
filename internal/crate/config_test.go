@@ -124,7 +124,6 @@ func TestInvalid(t *testing.T) {
 		"app twice":            {again + minimal, "apps[1].id"},
 		"key twice":            {again + strings.Replace(minimal, `"shop"`, `"blog"`, 1), "apps[1].keys[0]"},
 		"app ID":               {strings.Replace(minimal, `"shop"`, `"a/b"`, 1), "apps[0].id"},
-		"app ID with a dot":    {strings.Replace(minimal, `"shop"`, `"a.b"`, 1) + "[events]\nenabled = true\n", "apps[0].id"},
 		"foreign key":          {strings.Replace(minimal, "crate_sk_", "bell_sk_", 1), "apps[0].keys[0]"},
 		"short key":            {strings.Replace(minimal, "KLMNOPQRSTUVWXYZ", "", 1), "apps[0].keys[0]"},
 		"no limits":            {strings.Replace(minimal, "daily_bytes = 1000", "daily_bytes = 0", 1), "apps[0].limits"},

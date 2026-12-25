@@ -111,8 +111,12 @@ func outward(ev writ.Event) (outwardEvent, bool, error) {
 }
 
 func fileOf(s file.State) event.File {
+	user := s.Uploader
+	if user == file.Backend {
+		user = ""
+	}
 	return event.File{
-		AppID: s.App, Key: s.Key, Uploader: s.Uploader, Purpose: s.Purpose, Name: s.Name, ContentType: s.ContentType,
+		AppID: s.App, Key: s.Key, Uploader: s.Uploader, UserID: user, Purpose: s.Purpose, Name: s.Name, ContentType: s.ContentType,
 		Size: s.Size, SHA256: s.SHA256, CompleteTime: s.CompletedAt, ExpireTime: s.ExpiresAt,
 	}
 }

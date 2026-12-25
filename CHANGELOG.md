@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** crate reads ward's events on the subjects of a ward that puts the app in them, `ward.events.*.user.deleted` and `ward.events.*.machine.deleted`, through two new durable consumers. Let the old crate handle what waits, then replace ward and crate, and delete the old durables, whose filters lack the app.
+- An app ID may have a dot with events on: the app is one token of the subject, with such a byte as `%XX`.
+
+### Added
+
+- `data.userId` in every event, under the name that all services' events share: whose file it is. It is absent for a file of the app itself.
+
 ## [0.1.0] - 2026-12-24
 
 Released as `v0.1.0`.

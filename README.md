@@ -187,7 +187,7 @@ Nothing tells of an upload that was never completed. With `events.enabled`, crat
 
 **In ward**, crate needs no client and no secret key. It reads ward's public keys, from `<auth.issuer>/.well-known/jwks.json` or `auth.jwks_url`; with `[discovery]`, `disc:///ward-http/.well-known/jwks.json` finds ward in Consul. List the ID of each ward app in `[[apps]]`. Then let crate hear of deleted users and machines, in one of two ways:
 
-- **NATS.** ward publishes to the `WARD_EVENTS` stream when its `nats.url` is set. Point it at crate's NATS and set `ward.events.enabled = true`. crate's replicas share two durable consumers of `ward.events.user.deleted` and `ward.events.machine.deleted`. An event whose handling fails is delivered again until it succeeds.
+- **NATS.** ward publishes to the `WARD_EVENTS` stream when its `nats.url` is set. Point it at crate's NATS and set `ward.events.enabled = true`. crate's replicas share two durable consumers of `ward.events.*.user.deleted` and `ward.events.*.machine.deleted`. An event whose handling fails is delivered again until it succeeds.
 - **Webhook.** Add a webhook to the app in ward for `user.deleted` and `machine.deleted`, at `http://<crate>:9100/hooks/ward` on the internal listener, and list its secret in `ward.webhook.secrets`, or in `ward.webhook.app_secrets` for one app. A change of these secrets takes effect without a restart.
 
 Without either, crate says so in the log at start, and the files of deleted users stay.

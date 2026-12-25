@@ -51,7 +51,7 @@ func deletions(e eraser) ward.Events {
 func eventConsumers(cfg WardEvents, js jetstream.JetStream, e eraser, ins *telemetry.Instruments, logger *slog.Logger) ([]srv.Component, error) {
 	var out []srv.Component
 	for _, t := range []event.Type{event.UserDeleted, event.MachineDeleted} {
-		subject := event.Subject(cfg.SubjectPrefix, t)
+		subject := event.Filter(cfg.SubjectPrefix, "", string(t))
 		logger := logger.With(slog.String("source", "ward events"), slog.String("subject", subject))
 		src, err := dovenats.NewSubscriber(dovenats.Config{JS: js, Stream: cfg.Stream}, dovenats.Subscription{Topic: subject, Group: cfg.Group}, dovenats.SubscriberOptions{Logger: logger})
 		if err != nil {
