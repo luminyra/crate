@@ -116,6 +116,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- crate starts while NATS is down, and connects in the background: its events stay in the outbox until they are published. NATS is no longer a condition of `/readyz`, so an outage does not take crate out of discovery; the metric `messaging.client.connected` and the log tell of it.
 - After a restart of PostgreSQL the first requests no longer fail with an internal error: crate does not use a pooled connection that the server has closed, with the driver of `cask/postgres`, and begins a transaction again when its connection is lost meanwhile.
 
 ### Security

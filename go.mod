@@ -22,7 +22,7 @@ require (
 	github.com/luminyra/hail v0.10.0
 	github.com/luminyra/ioc v0.4.1
 	github.com/luminyra/obs/otelcask v0.1.5
-	github.com/luminyra/obs/oteldove v0.3.1
+	github.com/luminyra/obs/oteldove v0.3.2-0.20261225174152-d5a84b641bb4
 	github.com/luminyra/obs/otelhail v0.1.3
 	github.com/luminyra/obs/otelresil v0.3.1
 	github.com/luminyra/obs/oteltick v0.1.2

@@ -153,13 +153,7 @@ func addNATS(c *ioc.Container, lifecycle *srv.App) error {
 	if !cfg.Events.Enabled && !cfg.Ward.Events.Enabled {
 		return nil
 	}
-	nc, js := c.Need[natsConn](), c.Need[jetstream.JetStream]()
-	lifecycle.Check("nats", func(context.Context) error {
-		if !nc.IsConnected() {
-			return errors.New("not connected to NATS")
-		}
-		return nil
-	})
+	js := c.Need[jetstream.JetStream]()
 	if cfg.Events.Enabled {
 		lifecycle.Add(srv.Serve("events", newEventRelay(c)))
 	}
