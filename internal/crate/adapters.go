@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // registers pgx
 	"github.com/luminyra/cask"
+	"github.com/luminyra/cask/postgres"
 	"github.com/luminyra/crate/event"
 	"github.com/luminyra/crate/internal/adapter/imgproxy"
 	"github.com/luminyra/crate/internal/adapter/meter"
@@ -66,7 +66,7 @@ func registerAdapters(c *ioc.Container) {
 		return meter.New(c.Need[*telemetry.Instruments]().MeterProvider())
 	})
 	c.Provide(func(c *ioc.Container) (*cask.DB, error) {
-		db, err := cask.Open("pgx", c.Need[Config]().Database, cask.Config{Dialect: cask.Postgres, Hook: otelcask.Hook(c.Need[*telemetry.Instruments]())})
+		db, err := cask.Open(postgres.Driver, c.Need[Config]().Database, cask.Config{Dialect: cask.Postgres, Hook: otelcask.Hook(c.Need[*telemetry.Instruments]())})
 		if err != nil {
 			return nil, fmt.Errorf("database: %w", err)
 		}
