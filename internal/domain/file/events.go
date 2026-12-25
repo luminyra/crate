@@ -19,6 +19,7 @@ type Reason string
 const (
 	ByUploader      Reason = "uploader"
 	ByBackend       Reason = "backend"
+	ByOperator      Reason = "operator"
 	Expired         Reason = "expired"
 	UploaderDeleted Reason = "uploader_deleted"
 )

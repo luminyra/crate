@@ -185,7 +185,7 @@ crate knows who uploaded a file and what for, but not where its key went: into a
 | Type | When | Data |
 |---|---|---|
 | `file.completed` | An upload was completed | The file |
-| `file.deleted` | A completed file was deleted | The file, `deleteTime` and `reason`: `uploader`, `backend`, `expired` (its retention) or `uploader_deleted` |
+| `file.deleted` | A completed file was deleted | The file, `deleteTime` and `reason`: `uploader`, `backend`, `operator` (in [the console](#the-console)), `expired` (its retention) or `uploader_deleted` |
 
 Nothing tells of an upload that was never completed. With `events.enabled`, crate publishes them to NATS JetStream on `crate.events.<app>.<type>` in the `CRATE_EVENTS` stream, which it creates. Each message has the headers `Crate-Event-Type`, `Crate-App-Id` and `Crate-Uploader` besides dove's `Dove-Id`, the event's ID, and `Dove-Key`, which keeps the events of a file in order. An app's `webhook` gets them signed as [Standard Webhooks](https://www.standardwebhooks.com), all or those in `webhook.events`, and tried again for `webhooks.lifetime`. An event may arrive twice, with the same ID. The types are in [`github.com/luminyra/crate/event`](event), and the [SDK](sdk) receives both ways.
 

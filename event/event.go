@@ -106,6 +106,8 @@ const (
 	ByUploader Reason = "uploader"
 	// ByBackend: the app's backend deleted it.
 	ByBackend Reason = "backend"
+	// ByOperator: someone who operates crate deleted it.
+	ByOperator Reason = "operator"
 	// Expired: the retention of its purpose ended.
 	Expired Reason = "expired"
 	// UploaderDeleted: ward deleted the user or machine that it belonged to.
