@@ -219,6 +219,10 @@ message GetDownloadURLsRequest {
 message GetDownloadURLsResponse {
   // In the order of the keys, each once.
   repeated Download downloads = 1;
+  // The keys of files that the caller may read and that are out of reach for
+  // now, since crate's configuration does not list their bucket. Files that are
+  // not there, or not for the caller, are in neither.
+  repeated string unavailable_keys = 2;
 }
 
 message ListFilesRequest {

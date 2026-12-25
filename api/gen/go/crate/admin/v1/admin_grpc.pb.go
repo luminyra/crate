@@ -72,7 +72,8 @@ type AdminServiceClient interface {
 	// replica within about a second. What is there of a purpose that changes stays
 	// as it is: its files can still be downloaded, also when it no longer takes
 	// their type or size, or uses another bucket. A purpose that has files can be
-	// closed, but neither removed nor renamed: CRATE_PURPOSE_IN_USE. Needs one of
+	// closed, but neither removed nor renamed, nor opened to the app when it was
+	// for the backend alone: CRATE_PURPOSE_IN_USE. Needs one of
 	// console.settings_roles.
 	UpdateApp(ctx context.Context, in *UpdateAppRequest, opts ...grpc.CallOption) (*AppSettings, error)
 	// SetWardKey sets the app's secret key at ward, with which "crate user delete"
@@ -366,7 +367,8 @@ type AdminServiceServer interface {
 	// replica within about a second. What is there of a purpose that changes stays
 	// as it is: its files can still be downloaded, also when it no longer takes
 	// their type or size, or uses another bucket. A purpose that has files can be
-	// closed, but neither removed nor renamed: CRATE_PURPOSE_IN_USE. Needs one of
+	// closed, but neither removed nor renamed, nor opened to the app when it was
+	// for the backend alone: CRATE_PURPOSE_IN_USE. Needs one of
 	// console.settings_roles.
 	UpdateApp(context.Context, *UpdateAppRequest) (*AppSettings, error)
 	// SetWardKey sets the app's secret key at ward, with which "crate user delete"

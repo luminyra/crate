@@ -32,7 +32,8 @@ const (
 	Downloads_DOWNLOADS_UNSPECIFIED Downloads = 0
 	// Every signed-in caller of the app who holds the key.
 	Downloads_DOWNLOADS_APP Downloads = 1
-	// Nobody else.
+	// Nobody else. A purpose that has files does not change from this to
+	// DOWNLOADS_APP: make another one for what the app may read.
 	Downloads_DOWNLOADS_BACKEND Downloads = 2
 )
 

@@ -468,9 +468,13 @@ func (x *GetDownloadURLsRequest) GetVariants() []string {
 type GetDownloadURLsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// In the order of the keys, each once.
-	Downloads     []*Download `protobuf:"bytes,1,rep,name=downloads,proto3" json:"downloads,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Downloads []*Download `protobuf:"bytes,1,rep,name=downloads,proto3" json:"downloads,omitempty"`
+	// The keys of files that the caller may read and that are out of reach for
+	// now, since crate's configuration does not list their bucket. Files that are
+	// not there, or not for the caller, are in neither.
+	UnavailableKeys []string `protobuf:"bytes,2,rep,name=unavailable_keys,json=unavailableKeys,proto3" json:"unavailable_keys,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GetDownloadURLsResponse) Reset() {
@@ -506,6 +510,13 @@ func (*GetDownloadURLsResponse) Descriptor() ([]byte, []int) {
 func (x *GetDownloadURLsResponse) GetDownloads() []*Download {
 	if x != nil {
 		return x.Downloads
+	}
+	return nil
+}
+
+func (x *GetDownloadURLsResponse) GetUnavailableKeys() []string {
+	if x != nil {
+		return x.UnavailableKeys
 	}
 	return nil
 }
@@ -953,9 +964,10 @@ const file_crate_v1_crate_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"H\n" +
 	"\x16GetDownloadURLsRequest\x12\x12\n" +
 	"\x04keys\x18\x01 \x03(\tR\x04keys\x12\x1a\n" +
-	"\bvariants\x18\x02 \x03(\tR\bvariants\"K\n" +
+	"\bvariants\x18\x02 \x03(\tR\bvariants\"v\n" +
 	"\x17GetDownloadURLsResponse\x120\n" +
-	"\tdownloads\x18\x01 \x03(\v2\x12.crate.v1.DownloadR\tdownloads\"h\n" +
+	"\tdownloads\x18\x01 \x03(\v2\x12.crate.v1.DownloadR\tdownloads\x12)\n" +
+	"\x10unavailable_keys\x18\x02 \x03(\tR\x0funavailableKeys\"h\n" +
 	"\x10ListFilesRequest\x12\x18\n" +
 	"\apurpose\x18\x01 \x01(\tR\apurpose\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
