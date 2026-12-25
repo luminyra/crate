@@ -22,7 +22,7 @@ crate is the file service of the Luminyra platform. An app's users and backends 
 
 ## Status
 
-Not released yet. The configuration, the API and the error codes may still change before 1.0.
+Released as v0.x. The configuration, the API and the error codes may still change before 1.0.
 
 | Module | What it is |
 |---|---|
