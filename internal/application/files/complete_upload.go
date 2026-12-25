@@ -101,5 +101,8 @@ func (h recordCompletionHandler) Handle(ctx context.Context, c recordCompletion)
 		return recorded{}, err
 	}
 	st := f.State()
-	return recorded{st, true}, s.Store.Hold(ctx, st.App, st.Uploader, 1, st.Size)
+	if err := s.Store.Hold(ctx, st.App, st.Uploader, 1, st.Size); err != nil {
+		return recorded{}, err
+	}
+	return recorded{st, true}, s.Store.Count(ctx, st)
 }

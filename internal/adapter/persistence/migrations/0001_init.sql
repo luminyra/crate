@@ -37,6 +37,14 @@ CREATE INDEX files_uploader ON files (app_id, uploader) WHERE status <> 'deleted
 -- The lists, the last completed first.
 CREATE INDEX files_listed ON files (app_id, completed_at DESC, key DESC) WHERE status = 'ready';
 CREATE INDEX files_listed_uploader ON files (app_id, uploader, completed_at DESC, key DESC) WHERE status = 'ready';
+-- The operators' lists, of files in every state: the last created first, of
+-- an app or by one filter each, and the largest first.
+CREATE INDEX files_created ON files (app_id, created_at DESC, key DESC);
+CREATE INDEX files_created_uploader ON files (app_id, uploader, created_at DESC, key DESC);
+CREATE INDEX files_created_purpose ON files (app_id, purpose, created_at DESC, key DESC);
+CREATE INDEX files_created_family ON files (app_id, split_part(content_type, '/', 1), created_at DESC, key DESC);
+CREATE INDEX files_created_status ON files (app_id, status, created_at DESC, key DESC) WHERE status <> 'ready';
+CREATE INDEX files_largest ON files (app_id, size DESC, key DESC);
 
 -- One row for each uploader of an app: what they uploaded on the last day that
 -- they did, in UTC, and what their completed files hold. The row is also the
@@ -52,6 +60,34 @@ CREATE TABLE uploaders (
 	bytes       BIGINT  NOT NULL DEFAULT 0 CHECK (bytes >= 0),
 	closed      BOOLEAN NOT NULL DEFAULT false,
 	PRIMARY KEY (app_id, uploader)
+);
+
+-- What the completed files of each purpose hold, and what became of the uploads
+-- of each day, in UTC, that they were allowed on. They are counted with each
+-- change, in its transaction, so that nobody has to scan the files. Everybody
+-- who uploads for a purpose changes the same counters, so each is kept in 8
+-- slots, of which the last character of the file's key picks one, and is
+-- their sum.
+CREATE TABLE purpose_totals (
+	app_id  TEXT     NOT NULL,
+	purpose TEXT     NOT NULL,
+	slot    SMALLINT NOT NULL,
+	files   BIGINT   NOT NULL,
+	bytes   BIGINT   NOT NULL,
+	PRIMARY KEY (app_id, purpose, slot)
+);
+
+CREATE TABLE upload_days (
+	app_id          TEXT     NOT NULL,
+	day             DATE     NOT NULL,
+	purpose         TEXT     NOT NULL,
+	slot            SMALLINT NOT NULL,
+	uploads         BIGINT   NOT NULL DEFAULT 0,
+	completed       BIGINT   NOT NULL DEFAULT 0,
+	-- Deleted before they were completed.
+	abandoned       BIGINT   NOT NULL DEFAULT 0,
+	completed_bytes BIGINT   NOT NULL DEFAULT 0,
+	PRIMARY KEY (app_id, day, purpose, slot)
 );
 
 -- The following tables belong to libraries and are their Schema() verbatim.
@@ -94,3 +130,61 @@ CREATE TABLE IF NOT EXISTS crate_webhooks_leases (
 	expires_at TIMESTAMPTZ NOT NULL,
 	strikes    INTEGER     NOT NULL DEFAULT 0
 );
+
+-- wake: the audit log of what operators did.
+CREATE TABLE IF NOT EXISTS crate_audit (
+	id uuid PRIMARY KEY,
+	stream text NOT NULL,
+	seq bigint NOT NULL DEFAULT 0,
+	occurred_at timestamptz NOT NULL,
+	recorded_at timestamptz NOT NULL,
+	actor_kind text NOT NULL,
+	actor_id text NOT NULL,
+	on_behalf_of_kind text NOT NULL DEFAULT '',
+	on_behalf_of_id text NOT NULL DEFAULT '',
+	action text NOT NULL,
+	resource_type text NOT NULL,
+	resource_id text NOT NULL DEFAULT '',
+	parent_type text NOT NULL DEFAULT '',
+	parent_id text NOT NULL DEFAULT '',
+	outcome text NOT NULL,
+	reason text NOT NULL DEFAULT '',
+	request_id text NOT NULL DEFAULT '',
+	trace_id text NOT NULL DEFAULT '',
+	client_ip text NOT NULL DEFAULT '',
+	user_agent text NOT NULL DEFAULT '',
+	attrs json NOT NULL DEFAULT '{}',
+	prev_hash text NOT NULL DEFAULT '',
+	hash text NOT NULL DEFAULT ''
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS crate_audit_chain ON crate_audit (stream, seq) WHERE seq > 0;
+
+CREATE INDEX IF NOT EXISTS crate_audit_stream ON crate_audit (stream, occurred_at, id);
+
+CREATE INDEX IF NOT EXISTS crate_audit_time ON crate_audit (occurred_at, id);
+
+CREATE INDEX IF NOT EXISTS crate_audit_actor ON crate_audit (actor_id, occurred_at, id);
+
+CREATE INDEX IF NOT EXISTS crate_audit_resource ON crate_audit (resource_type, resource_id, occurred_at, id);
+
+CREATE INDEX IF NOT EXISTS crate_audit_request ON crate_audit (request_id) WHERE request_id <> '';
+
+CREATE INDEX IF NOT EXISTS crate_audit_trace ON crate_audit (trace_id) WHERE trace_id <> '';
+
+CREATE TABLE IF NOT EXISTS crate_audit_heads (
+	stream text PRIMARY KEY,
+	seq bigint NOT NULL,
+	hash text NOT NULL,
+	purged_seq bigint NOT NULL DEFAULT 0,
+	purged_hash text NOT NULL DEFAULT ''
+);
+
+CREATE OR REPLACE FUNCTION crate_audit_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	RAISE EXCEPTION 'wake: % is append-only', TG_TABLE_NAME;
+END
+$$;
+
+CREATE OR REPLACE TRIGGER crate_audit_append_only BEFORE UPDATE ON crate_audit
+	FOR EACH ROW EXECUTE FUNCTION crate_audit_append_only();

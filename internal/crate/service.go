@@ -4,15 +4,19 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/conf"
+	adminv1 "github.com/luminyra/crate/api/gen/go/crate/admin/v1"
 	cratev1 "github.com/luminyra/crate/api/gen/go/crate/v1"
 	"github.com/luminyra/crate/internal/adapter/persistence/migrations"
+	"github.com/luminyra/crate/internal/application/console"
 	"github.com/luminyra/crate/internal/application/files"
 	"github.com/luminyra/crate/internal/port/rpc"
 	dovenats "github.com/luminyra/dove/nats"
@@ -25,6 +29,7 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/srv"
+	"github.com/luminyra/trans"
 	"github.com/luminyra/trans/rest"
 	"github.com/luminyra/trans/rpc/mw"
 	wardsdk "github.com/luminyra/ward/sdk"
@@ -173,8 +178,21 @@ func newServer(c *ioc.Container, lifecycle *srv.App) (*rest.Server, error) {
 	cfg, logger := c.Need[Config](), c.Need[*slog.Logger]()
 	auth := rpc.NewAuth(cfg.keys(), c.Need[*wardsdk.Verifier]())
 	id := c.Need[membership]().identity
-	middleware := rpc.Middleware(auth, logger)
+	var operators *rpc.Operators
 	var httpMiddleware []func(http.Handler) http.Handler
+	crossOrigin := http.NewCrossOriginProtection()
+	if k := cfg.Console; k.App != "" {
+		operators = &rpc.Operators{Verifier: c.Need[consoleVerifier]().Verifier, AdminRoles: k.AdminRoles, ViewerRoles: k.ViewerRoles}
+		if len(k.CORSOrigins) > 0 {
+			httpMiddleware = append(httpMiddleware, consoleCORS(k.CORSOrigins))
+		}
+		for _, o := range k.CORSOrigins {
+			if err := crossOrigin.AddTrustedOrigin(o); err != nil {
+				return nil, srv.UsageError(fmt.Errorf("console.cors_origins: %w", err))
+			}
+		}
+	}
+	middleware := rpc.Middleware(auth, operators, logger)
 	if id != nil {
 		// The calling service, such as the gateway, by its certificate or
 		// service token, apart from the app or user in authorization.
@@ -186,7 +204,7 @@ func newServer(c *ioc.Container, lifecycle *srv.App) (*rest.Server, error) {
 		GRPCAddr: cfg.GRPC.Addr, HTTPAddr: cfg.HTTP.Addr, Logger: logger,
 		GRPCTLS: id.ServerTLS(), TLSConfig: id.ServerTLS(), HTTPMiddleware: httpMiddleware,
 		Middleware:      middleware,
-		Gateway:         rest.Options{ForwardHeaders: rpc.ForwardHeaders},
+		Gateway:         rest.Options{ForwardHeaders: rpc.ForwardHeaders, CrossOrigin: crossOrigin},
 		Ready:           lifecycle.ReadyHandler(),
 		Instrumentation: oteltrans.Instrumentation(c.Need[*telemetry.Instruments]()),
 		TrustedProxies:  cfg.HTTP.TrustedProxies,
@@ -195,8 +213,32 @@ func newServer(c *ioc.Container, lifecycle *srv.App) (*rest.Server, error) {
 	if err := cratev1.RegisterFileServiceTrans(server.Gateway(), &rpc.Files{Service: service, Auth: auth}); err != nil {
 		return nil, err
 	}
+	if operators != nil {
+		if err := adminv1.RegisterAdminServiceTrans(server.Gateway(), &rpc.Admin{Console: c.Need[*console.Service](), Files: service}); err != nil {
+			return nil, err
+		}
+	}
 	err := cratev1.RegisterBackendServiceTrans(server.Gateway(), &rpc.Backend{Service: service, Auth: auth})
 	return server, err
+}
+
+// consoleCORS lets pages of origins call AdminService, and nothing else of
+// crate's.
+func consoleCORS(origins []string) func(http.Handler) http.Handler {
+	cors := trans.CORS(trans.CORSConfig{
+		AllowedOrigins: origins, AllowedMethods: []string{http.MethodGet, http.MethodPost},
+		AllowedHeaders: []string{"Authorization", "Content-Type"}, MaxAge: time.Hour,
+	})
+	return func(next http.Handler) http.Handler {
+		admin := cors(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/v1/admin/") {
+				admin.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // newEventRelay publishes the committed events of the outbox to NATS JetStream,

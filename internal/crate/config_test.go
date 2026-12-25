@@ -163,6 +163,14 @@ func TestInvalid(t *testing.T) {
 		"another app's hook":   {minimal + "[ward.webhook]\napp_secrets = { blog = [\"whsec_c2VjcmV0c2VjcmV0c2VjcmV0\"] }\n", "app_secrets.blog"},
 		"no listener for it":   {minimal + "[internal]\ndisabled = true\n[ward.webhook]\nsecrets = [\"whsec_c2VjcmV0c2VjcmV0c2VjcmV0\"]\n", "internal listener"},
 		"listener":             {minimal + "[http]\naddr = \"x\"\n", "http.addr"},
+		"console of an app":    {minimal + "[console]\napp = \"shop\"\n", "console.app"},
+		"console app ID":       {minimal + "[console]\napp = \"a b\"\n", "console.app"},
+		"origins alone":        {minimal + "[console]\ncors_origins = [\"https://console.test\"]\n", "console.app"},
+		"origin":               {minimal + "[console]\napp = \"ops\"\ncors_origins = [\"https://*.test\"]\n", "console.cors_origins[0]"},
+		"origin with a path":   {minimal + "[console]\napp = \"ops\"\ncors_origins = [\"https://console.test/\"]\n", "console.cors_origins[0]"},
+		"no roles":             {minimal + "[console]\napp = \"ops\"\nadmin_roles = []\nviewer_roles = []\n", "console.admin_roles"},
+		"empty role":           {minimal + "[console]\napp = \"ops\"\nviewer_roles = [\" \"]\n", "console.viewer_roles[0]"},
+		"audit retention":      {minimal + "[console]\naudit_retention = \"-1h\"\n", "console.audit_retention"},
 		"unknown setting":      {minimal + "[http]\nport = 1\n", "port"},
 	} {
 		if _, err := load(t, c.config, nil); err == nil || !strings.Contains(err.Error(), c.want) {

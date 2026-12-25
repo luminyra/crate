@@ -42,7 +42,9 @@ const (
 	issuer  = "https://ward.test"
 	shopKey = "crate_sk_SHOPSHOPSHOPSHOPSHOPSHOPSH"
 	blogKey = "crate_sk_BLOGBLOGBLOGBLOGBLOGBLOGBL"
-	mib     = 1 << 20
+	// consoleApp is the ward app that operators sign in to.
+	consoleApp = "ops"
+	mib        = 1 << 20
 )
 
 type logBuffer struct {
@@ -133,6 +135,15 @@ type env struct {
 // start runs crate for the apps shop and blog, whose users ward keeps in one
 // pool.
 func start(t testing.TB) *env {
+	t.Helper()
+	return startWith(t, `[console]
+app = "`+consoleApp+`"
+cors_origins = ["https://console.test"]
+`)
+}
+
+// startWith is start with more settings, in place of the console's.
+func startWith(t testing.TB, settings string) *env {
 	t.Helper()
 	natsURL, s3 := startNATS(t), bucket(t)
 	signingKey, err := seal.GenerateKey("EdDSA")
@@ -262,7 +273,7 @@ level = "debug"
 shutdown_timeout = "10s"
 
 %[16]s`, shopKey, blogKey, hooks.URL, hookSecret.Encode(), issuer, jwks.URL, e.wardHook.Encode(), e.database,
-		s3.Endpoint, s3.Region, s3.Bucket, s3.AccessKeyID, variants, s3.SecretAccessKey, natsURL, imgproxy)
+		s3.Endpoint, s3.Region, s3.Bucket, s3.AccessKeyID, variants, s3.SecretAccessKey, natsURL, imgproxy+settings)
 	e.config = filepath.Join(t.TempDir(), "crate.toml")
 	if err := os.WriteFile(e.config, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -327,6 +338,18 @@ func (e *env) run() {
 func (e *env) token(app, subject string) string {
 	e.t.Helper()
 	tok, err := e.signer.Sign(context.Background(), seal.Token{Subject: subject, Audience: []string{app}, TTL: time.Hour, Extra: map[string]any{"sid": "s-1"}})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return tok
+}
+
+// operator is an access token of the console's app for someone with roles.
+func (e *env) operator(user string, roles ...string) string {
+	e.t.Helper()
+	tok, err := e.signer.Sign(context.Background(), seal.Token{Subject: user, Audience: []string{consoleApp}, TTL: time.Hour, Extra: map[string]any{
+		"sid": "s-1", "roles": roles, "preferred_username": "name-of-" + user,
+	}})
 	if err != nil {
 		e.t.Fatal(err)
 	}

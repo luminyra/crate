@@ -18,7 +18,7 @@ crate is the file service of the Luminyra platform. An app's users and backends 
 ## Contents
 
 - [Status](#status) · [Quick start](#quick-start) · [Uploading](#uploading) · [Downloading](#downloading) · [Who may download](#who-may-download) · [Purposes](#purposes) · [Variants](#variants)
-- [Deleting and cleaning up](#deleting-and-cleaning-up) · [Events](#events) · [Behind quay, with ward](#behind-quay-with-ward) · [The bucket](#the-bucket) · [API](#api) · [Go SDK](#go-sdk) · [Configuration](#configuration) · [Operating crate](#operating-crate) · [Limitations](#limitations) · [Development](#development)
+- [Deleting and cleaning up](#deleting-and-cleaning-up) · [Events](#events) · [The console](#the-console) · [Behind quay, with ward](#behind-quay-with-ward) · [The bucket](#the-bucket) · [API](#api) · [Go SDK](#go-sdk) · [Configuration](#configuration) · [Operating crate](#operating-crate) · [Limitations](#limitations) · [Development](#development)
 
 ## Status
 
@@ -189,6 +189,27 @@ crate knows who uploaded a file and what for, but not where its key went: into a
 
 Nothing tells of an upload that was never completed. With `events.enabled`, crate publishes them to NATS JetStream on `crate.events.<app>.<type>` in the `CRATE_EVENTS` stream, which it creates. Each message has the headers `Crate-Event-Type`, `Crate-App-Id` and `Crate-Uploader` besides dove's `Dove-Id`, the event's ID, and `Dove-Key`, which keeps the events of a file in order. An app's `webhook` gets them signed as [Standard Webhooks](https://www.standardwebhooks.com), all or those in `webhook.events`, and tried again for `webhooks.lifetime`. An event may arrive twice, with the same ID. The types are in [`github.com/luminyra/crate/event`](event), and the [SDK](sdk) receives both ways.
 
+## The console
+
+`crate.admin.v1.AdminService`, under `/v1/admin/`, is for the people who operate crate, through a web console: how much each app holds, its files in every state, opening and deleting one, and who did so. crate itself comes with no pages yet. The API is off until `console.app` names the ward app that operators sign in to; one app may serve the consoles of many services, since the roles carry the name of each:
+
+```toml
+[console]
+app = "01J9ZQ4M3V6B7N8P9R0S1T2U3W"        # the console's ward app, not one of [[apps]]
+admin_roles = ["crate.admin"]             # the default
+viewer_roles = ["crate.viewer"]           # the default
+cors_origins = ["https://console.example.com"]
+```
+
+- **Who may do what.** The browser calls with ward's access token of `console.app`, whose roles crate checks at each call. A viewer sees everything that crate knows of files, their names and keys included, and how the apps are configured, without secrets. Only an admin opens or deletes a file. Neither an app's keys, nor its users' tokens, nor a machine's work here, and an operator's token works nowhere else in crate. An operator sees all of crate's apps.
+- **Opening a file** gives addresses of it and its variants that work for five minutes and that no cache keeps. The audit log records who asked for which file before the address is given out.
+- **Deleting a file** needs a reason and does what the app's backend can do: the file is gone at once, the storage is cleaned up after it, and the app gets `file.deleted`, with the reason `operator`. What the operator wrote stays in the audit log.
+- **The overview** costs the same however many files there are. crate counts what each purpose holds, and the uploads of each day, in the transaction that changes them, console or not. An upload counts for the day, in UTC, that it was allowed on: as completed, as abandoned when it was deleted before, or as pending. The days are kept for 90 days.
+- **The list of files** is read from an index by app and one of uploader, purpose, type and state, over any range of time. With several of them, a page looks at 5,000 files at most, so it may be short, or empty, while `nextPageToken` says that there are more. The largest files can be listed for an app, but not for one uploader.
+- **The audit log** keeps the operator's ward user ID, what they did, the file's key, uploader, purpose, type and size, but not its name, and the reason, in the same transaction as a deletion, in a table whose rows cannot be updated ([wake](https://github.com/luminyra/wake)), for `console.audit_retention`.
+
+The key of a file whose `downloads` is `"app"` is all that a user of that app needs to read it. A viewer who also has an account in the app could therefore read such a file through `FileService`, unrecorded; give the role accordingly.
+
 ## Behind quay, with ward
 
 **In ward**, crate needs no client and no secret key. It reads ward's public keys, from `<auth.issuer>/.well-known/jwks.json` or `auth.jwks_url`; with `[discovery]`, `disc:///ward-http/.well-known/jwks.json` finds ward in Consul. List the ID of each ward app in `[[apps]]`. Then let crate hear of deleted users and machines, in one of two ways:
@@ -216,7 +237,7 @@ stream_timeout = "5m"
 plugins.auth.providers = ["ward"]
 ```
 
-`BackendService` is under `/v1/backend` and `/crate.v1.BackendService`, which neither route matches: keep it inside your network. A route for all of `/v1` would expose it, though it answers nobody without a `crate_sk_` key.
+`BackendService` is under `/v1/backend` and `/crate.v1.BackendService`, which neither route matches: keep it inside your network. A route for all of `/v1` would expose it, though it answers nobody without a `crate_sk_` key. `AdminService`, under `/v1/admin`, is reached by operators' browsers: give it a route of its own, on a host or a network for them, that passes the `Authorization` header on.
 
 quay checks ward's token and passes the caller on in `Identity-*` headers that it signs. List quay's `auth.identity` secret in crate's `auth.gateway_secrets`; without it, crate checks the token that quay forwards. Files themselves do not go through quay: clients must reach `storage.endpoint`, or `storage.public_endpoint` when crate reaches the storage at another address than they do, and `imgproxy.url`.
 
@@ -237,7 +258,7 @@ On Cloudflare R2, the addresses work on the account's endpoint alone, not on a c
 
 ## API
 
-gRPC on `grpc.addr` and HTTP/JSON on `http.addr`, from [api/proto/crate/v1](api/proto/crate/v1):
+gRPC on `grpc.addr` and HTTP/JSON on `http.addr`, from [api/proto/crate/v1](api/proto/crate/v1) and [api/proto/crate/admin/v1](api/proto/crate/admin/v1):
 
 | `FileService`, for signed-in users and machines | HTTP |
 |---|---|
@@ -258,7 +279,19 @@ gRPC on `grpc.addr` and HTTP/JSON on `http.addr`, from [api/proto/crate/v1](api/
 | `DeleteFile` | `DELETE /v1/backend/files/{key}` |
 | `GetUsage`, of one `uploader` or the app | `GET /v1/backend/usage?uploader=` |
 
-Neither service takes the other's callers. Lists have the last completed first, up to 200 to a page. Errors carry a `google.rpc.ErrorInfo` with the domain `crate.luminyra.dev` and a reason:
+| `AdminService`, for [operators](#the-console) | HTTP |
+|---|---|
+| `GetOperator`, who is calling | `GET /v1/admin/operator` |
+| `ListApps`, with their purposes and limits | `GET /v1/admin/apps` |
+| `GetOverview`, of one app or all | `GET /v1/admin/overview?app_id=` |
+| `ListFiles`, in every state, the last created first | `GET /v1/admin/apps/{app_id}/files?uploader=&purpose=&type_family=&state=&since=&until=&order=&page_size=&page_token=` |
+| `GetFile` | `GET /v1/admin/apps/{app_id}/files/{key}` |
+| `OpenFile`, for admins | `POST /v1/admin/apps/{app_id}/files/{key}:open` |
+| `DeleteFile`, for admins | `POST /v1/admin/apps/{app_id}/files/{key}:delete` |
+| `GetUser`, what one holds and uploaded today | `GET /v1/admin/apps/{app_id}/users/{user_id}` |
+| `ListAuditEvents` | `GET /v1/admin/audit?app_id=&actor_id=&action=&resource_id=&since=&until=&page_size=&page_token=` |
+
+No service takes another's callers. The lists of the first two have the last completed first, up to 200 to a page. Errors carry a `google.rpc.ErrorInfo` with the domain `crate.luminyra.dev` and a reason:
 
 | Reason | gRPC code | Meaning |
 |---|---|---|
@@ -273,7 +306,8 @@ Neither service takes the other's callers. Lists have the last completed first, 
 | `CRATE_UPLOADER_DELETED` | `FAILED_PRECONDITION` | ward deleted the uploader |
 | `CRATE_NOT_FOUND` | `NOT_FOUND` | No such file in the caller's app |
 | `CRATE_STORAGE_UNAVAILABLE` | `UNAVAILABLE` | The storage does not answer; try again |
-| `CRATE_FORBIDDEN`, `CRATE_UNKNOWN_APP` | `PERMISSION_DENIED` | The credential is for the other service, or for no app of crate's |
+| `CRATE_FORBIDDEN`, `CRATE_UNKNOWN_APP` | `PERMISSION_DENIED` | The credential is for another service, has no role that allows the call, or is for no app of crate's |
+| `CRATE_UNKNOWN_APP` | `NOT_FOUND` | An operator named an app that crate does not serve |
 | `CRATE_UNAUTHENTICATED` | `UNAUTHENTICATED` | The key is not one of crate's |
 
 ## Go SDK
@@ -307,6 +341,7 @@ Every setting is in [deploy/crate.toml](deploy/crate.toml), and those outside `[
 | `upload` | `ttl` (`15m`) of an address, `single_up_to` (64 MiB), `part_size` (16 MiB) and `complete_within` (`24h`) |
 | `download` | `lifetime` (`1h`) and `window` (`1h`) |
 | `imgproxy` | `url`, `key` and `salt`; off without a `url` |
+| `console` | The API of [the console](#the-console), off until `app` names its ward app: `admin_roles`, `viewer_roles`, `cors_origins` and `audit_retention` (`8760h`; `0s` keeps the audit log for good) |
 | `clean_up` | `interval` (`30s`) and `batch` (`100`) |
 | `database`, `nats`, `events`, `webhooks` | Storage and events, as in [bell](https://github.com/luminyra/bell) |
 | `http`, `grpc`, `internal`, `log`, `telemetry`, `lifecycle` | Listeners, observability through [obs](https://github.com/luminyra/obs), and shutdown |
@@ -334,7 +369,8 @@ There is one kind of key. Whatever a backend may do with files, every backend of
 - A purpose cannot be renamed: files keep the name they were uploaded with.
 - Whoever ward deleted from an app can never upload to it again under the same ID. ward does not reuse IDs.
 - Variants are of images alone, not of videos or documents.
-- There is no web console.
+- There are no pages of a web console yet, only [its API](#the-console).
+- With `[identity]`, crate's listeners ask for a client certificate, which a browser has not: a console then needs a gateway in front of `/v1/admin/`.
 
 ## Development
 
@@ -349,7 +385,7 @@ make run          # Run crate with deploy/crate.local.toml, or CONFIG=<file>
 make image        # The crate:dev image, built from the workspace root
 ```
 
-The use cases in `internal/application/files` are [writ](https://github.com/luminyra/writ) commands and queries, traced by otelwrit and logged by `writ.Log`. A command that writes runs in one transaction, in which `writsql.CommitTo` hands its domain events to the outbox for NATS and to [hail](https://github.com/luminyra/hail)'s queue for the app's webhook. The storage is only ever asked outside a transaction: `CompleteUpload` looks at it first and then records what it saw, guarded by the file's version.
+The use cases in `internal/application/files`, and what operators read in `internal/application/console`, are [writ](https://github.com/luminyra/writ) commands and queries, traced by otelwrit and logged by `writ.Log`. A command that writes runs in one transaction, in which `writsql.CommitTo` hands its domain events to the outbox for NATS and to [hail](https://github.com/luminyra/hail)'s queue for the app's webhook. The storage is only ever asked outside a transaction: `CompleteUpload` looks at it first and then records what it saw, guarded by the file's version.
 
 The integration tests use an S3 server in the test's process, `internal/adapter/storage/s3test`, which checks presigned requests as a real one does. The end-to-end tests run crate in process with ward's tokens, an embedded NATS server and the SDK. To run them against a real storage, name an empty bucket in `CRATE_TEST_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY`, and to include the variants, an imgproxy that reads it in `CRATE_TEST_IMGPROXY_URL`, `_KEY` and `_SALT`.
 

@@ -39,7 +39,7 @@ type Config struct {
 // at and removes files.
 type Storage struct {
 	client *silo.Client
-	// uploads signs for the public endpoint, and downloads does so at the
+	// uploads signs for the public endpoint, also what operators read, and downloads does so at the
 	// start of the current window, so that every address of a file is the same
 	// within it. They send no requests.
 	uploads, downloads *silo.Client
@@ -90,20 +90,41 @@ func (s *Storage) PartAddress(st file.State, p file.Part, ttl time.Duration) (fi
 // the storage recorded, and is shown by a browser only when it is an image, a
 // sound or a video; a browser saves anything else.
 func (s *Storage) DownloadAddress(st file.State, shared bool) (files.Address, error) {
-	disposition := "attachment"
-	if st.Name != "" {
-		disposition = silo.Attachment(st.Name)
-	}
-	if top, _, _ := strings.Cut(st.ContentType, "/"); top == "image" || top == "audio" || top == "video" {
-		disposition = "inline" + strings.TrimPrefix(disposition, "attachment")
-	}
 	scope := "private"
 	if shared {
 		scope = "public"
 	}
 	a, err := s.downloads.PresignGet(st.String(), s.ttl, silo.ResponseHeaders{
-		ContentType: st.ContentType, ContentDisposition: disposition,
+		ContentType: st.ContentType, ContentDisposition: disposition(st, media(st)),
 		CacheControl: fmt.Sprintf("%s, max-age=%d, immutable", scope, int64(s.lifetime/time.Second)),
+	})
+	return address(a), err
+}
+
+// media reports whether st is an image, a sound or a video.
+func media(st file.State) bool {
+	top, _, _ := strings.Cut(st.ContentType, "/")
+	return top == "image" || top == "audio" || top == "video"
+}
+
+// disposition has a browser show st, or save it under its name if it has one.
+func disposition(st file.State, inline bool) string {
+	d := "attachment"
+	if st.Name != "" {
+		d = silo.Attachment(st.Name)
+	}
+	if inline {
+		d = "inline" + strings.TrimPrefix(d, "attachment")
+	}
+	return d
+}
+
+// OperatorAddress signs a GET that works for ttl from now, whatever the window.
+// A browser shows PDFs too, in a viewer that keeps them apart from the page.
+func (s *Storage) OperatorAddress(st file.State, attachment bool, ttl time.Duration) (files.Address, error) {
+	inline := !attachment && (media(st) || st.ContentType == "application/pdf")
+	a, err := s.uploads.PresignGet(st.String(), ttl, silo.ResponseHeaders{
+		ContentType: st.ContentType, ContentDisposition: disposition(st, inline), CacheControl: "private, no-store",
 	})
 	return address(a), err
 }

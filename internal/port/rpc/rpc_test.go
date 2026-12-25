@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luminyra/crate/internal/application/console"
 	"github.com/luminyra/crate/internal/application/files"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/seal/pass"
@@ -149,6 +150,36 @@ func TestPageToken(t *testing.T) {
 		if _, err := cursorOf(bad); reason(ToPublic(err)) != "CRATE_INVALID_ARGUMENT" {
 			t.Errorf("%q: %v", bad, err)
 		}
+	}
+}
+
+func TestPositionToken(t *testing.T) {
+	at := time.Date(2026, 12, 24, 8, 0, 0, 123456000, time.UTC)
+	for order, want := range map[console.Order]console.Position{
+		console.Newest: {CreatedAt: at, Key: "u1/K"}, console.Largest: {Size: 7, Key: "u1/K"},
+	} {
+		token := positionToken(console.Position{CreatedAt: at, Size: 7, Key: "u1/K"}, order)
+		if got, err := positionOf(token, order); err != nil || got != want {
+			t.Errorf("%+v, %v", got, err)
+		}
+		// A token of one order is none of the other.
+		if _, err := positionOf(token, 1-order); reason(ToPublic(err)) != "CRATE_INVALID_ARGUMENT" {
+			t.Error(err)
+		}
+	}
+	if got, err := positionOf("", console.Newest); err != nil || got.Key != "" || positionToken(got, console.Newest) != "" {
+		t.Errorf("%+v, %v", got, err)
+	}
+}
+
+// An operator who names no app of crate's is told so, while a token of no app
+// is still refused.
+func TestUnknownApp(t *testing.T) {
+	if err := rpc.Public(ToPublic(file.ErrUnknownApp)); status.Code(err) != codes.NotFound || reason(err) != "CRATE_UNKNOWN_APP" {
+		t.Error(err)
+	}
+	if err := rpc.Public(ToPublic(errNoApp)); status.Code(err) != codes.PermissionDenied || reason(err) != "CRATE_UNKNOWN_APP" {
+		t.Error(err)
 	}
 }
 

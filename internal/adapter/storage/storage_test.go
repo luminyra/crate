@@ -77,6 +77,40 @@ func TestDownloadAddress(t *testing.T) {
 	}
 }
 
+// An operator's address works from now on, for as long as was asked, and is
+// kept by no cache.
+func TestOperatorAddress(t *testing.T) {
+	now := time.Date(2026, 12, 24, 8, 59, 1, 0, time.UTC)
+	s := open(t, s3test.New(t), func(c *storage.Config) {
+		c.Now = func() time.Time { return now }
+		c.PublicEndpoint = "http://127.0.0.1:1"
+	})
+	for _, c := range []struct {
+		contentType, name string
+		attachment        bool
+		disposition       string
+	}{
+		{"image/png", "a.png", false, "inline; filename=a.png"},
+		{"image/png", "a.png", true, "attachment; filename=a.png"},
+		{"application/pdf", "", false, "inline"},
+		{"text/plain", "", false, "attachment"},
+		{"application/zip", "", false, "attachment"},
+	} {
+		a, err := s.OperatorAddress(state(c.contentType, c.name), c.attachment, 5*time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(a.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q := u.Query(); u.Host != "127.0.0.1:1" || !a.ExpiresAt.Equal(now.Add(5*time.Minute)) || q.Get("response-content-type") != c.contentType ||
+			q.Get("response-content-disposition") != c.disposition || q.Get("response-cache-control") != "private, no-store" {
+			t.Errorf("%s: %v %v", c.contentType, a.ExpiresAt, q)
+		}
+	}
+}
+
 // Clients get addresses at the public endpoint, and crate itself uses its own.
 func TestPublicEndpoint(t *testing.T) {
 	s3 := s3test.New(t)

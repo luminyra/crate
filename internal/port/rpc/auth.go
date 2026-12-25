@@ -1,7 +1,8 @@
 // Package rpc serves crate.v1.FileService, for an app's users and machines with
 // ward's access tokens or a gateway's signed identity, and
-// crate.v1.BackendService, for the app's backends with crate's keys, over gRPC
-// and, through trans's gateway, HTTP/JSON.
+// crate.v1.BackendService, for the app's backends with crate's keys, and, when
+// the console is configured, crate.admin.v1.AdminService, for its operators,
+// over gRPC and, through trans's gateway, HTTP/JSON.
 package rpc
 
 import (
@@ -39,6 +40,7 @@ var (
 // and trans hides them.
 var ToPublic = ErrorDomain.MapCodes(map[string]trans.Code{
 	"CRATE_INVALID_ARGUMENT":    trans.InvalidArgument,
+	"CRATE_UNKNOWN_APP":         trans.NotFound,
 	"CRATE_UNKNOWN_PURPOSE":     trans.InvalidArgument,
 	"CRATE_PURPOSE_FORBIDDEN":   trans.PermissionDenied,
 	"CRATE_TYPE_NOT_ALLOWED":    trans.InvalidArgument,
@@ -137,12 +139,17 @@ func (a *Auth) Caller(ctx context.Context) (files.Caller, error) {
 }
 
 // Middleware returns the server's middleware: authentication, the request log,
-// authorization and the error mapping.
-func Middleware(auth *Auth, logger *slog.Logger) []mw.Server {
-	return []mw.Server{
+// authorization and the error mapping. operators, when not nil, has its own for
+// AdminService, whose credentials work nowhere else and which takes no others.
+func Middleware(auth *Auth, operators *Operators, logger *slog.Logger) []mw.Server {
+	apps := []mw.Server{
 		mw.Authenticate(auth.Authenticate),
 		mw.Log(logger, mw.LogConfig{}),
 		mw.Authorize(auth.Authorize),
 		mw.MapErrors(ToPublic),
 	}
+	if operators == nil {
+		return apps
+	}
+	return []mw.Server{split(operators.middleware(logger), apps)}
 }

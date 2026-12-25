@@ -12,6 +12,7 @@ import (
 var (
 	ErrInvalid          = sentinel("CRATE_INVALID_ARGUMENT", "The request is invalid.")
 	ErrUnknownPurpose   = sentinel("CRATE_UNKNOWN_PURPOSE", "The app has no purpose of that name.")
+	ErrUnknownApp       = sentinel("CRATE_UNKNOWN_APP", "crate serves no app of that ID.")
 	ErrPurposeForbidden = sentinel("CRATE_PURPOSE_FORBIDDEN", "The purpose takes no files from you.")
 	ErrTypeNotAllowed   = sentinel("CRATE_TYPE_NOT_ALLOWED", "The purpose does not take files of this type.")
 	ErrTooLarge         = sentinel("CRATE_TOO_LARGE", "The file is larger than the purpose takes of its type.")

@@ -48,10 +48,11 @@ type eraseFile struct {
 	Reason file.Reason
 }
 
-// erased is the file, and whether the command deleted it while it was held.
+// erased is the file, whether the command deleted it, and whether it was held
+// until then.
 type erased struct {
-	file file.State
-	held bool
+	file          file.State
+	changed, held bool
 }
 
 type eraseFileHandler struct{ s *Service }
@@ -86,7 +87,9 @@ func (s *Service) release(ctx context.Context, id file.ID, change func(*file.Fil
 		return erased{}, err
 	}
 	if held {
-		err = s.Store.Hold(ctx, st.App, st.Uploader, -1, -st.Size)
+		if err := s.Store.Hold(ctx, st.App, st.Uploader, -1, -st.Size); err != nil {
+			return erased{}, err
+		}
 	}
-	return erased{st, held}, err
+	return erased{st, changed, held}, s.Store.Count(ctx, st)
 }

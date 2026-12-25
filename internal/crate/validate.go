@@ -67,6 +67,11 @@ func (c *Config) Validate() error {
 	c.validateApps(&p)
 	p.Check("auth", c.Auth.validate(c.Discovery.Enabled))
 	p.Check("ward", c.Ward.validate())
+	p.Check("console", c.Console.validate())
+	if c.Console.App != "" && slices.Contains(c.AppIDs(), c.Console.App) {
+		// Otherwise its users' tokens would be operators' tokens.
+		p.Addf("console.app", "must be an app of its own, not one of apps")
+	}
 	for app := range c.Ward.Webhook.AppSecrets {
 		if !slices.Contains(c.AppIDs(), app) {
 			p.Addf("ward.webhook.app_secrets."+app, "names no app in apps")
@@ -292,6 +297,39 @@ func (w Ward) validate() error {
 	webhookSecrets(&p, "webhook.secrets", w.Webhook.Secrets)
 	for app, secrets := range w.Webhook.AppSecrets {
 		webhookSecrets(&p, "webhook.app_secrets."+app, secrets)
+	}
+	return p.Err()
+}
+
+func (k Console) validate() error {
+	var p veto.Collector
+	if k.AuditRetention < 0 {
+		p.Addf("audit_retention", "must not be negative")
+	}
+	if k.App == "" {
+		if len(k.CORSOrigins) > 0 {
+			p.Addf("app", "must name the console's ward app for cors_origins to mean anything")
+		}
+		return p.Err()
+	}
+	if !validName(k.App) {
+		p.Addf("app", "must be an app ID of up to 64 letters, digits and ._-")
+	}
+	for field, roles := range map[string][]string{"admin_roles": k.AdminRoles, "viewer_roles": k.ViewerRoles} {
+		for i, r := range roles {
+			if strings.TrimSpace(r) == "" {
+				p.Addf(at(field, i), "must name a role")
+			}
+		}
+	}
+	if len(k.AdminRoles)+len(k.ViewerRoles) == 0 {
+		p.Addf("admin_roles", "must name a role, or no one could sign in")
+	}
+	for i, o := range k.CORSOrigins {
+		u, err := url.Parse(o)
+		if err != nil || !httpURL(o) || strings.Contains(u.Host, "*") || u.Scheme+"://"+u.Host != o || strings.ToLower(o) != o {
+			p.Addf(at("cors_origins", i), "must be an origin such as https://console.example.com, without a path or wildcard")
+		}
 	}
 	return p.Err()
 }

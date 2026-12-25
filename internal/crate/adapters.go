@@ -15,6 +15,7 @@ import (
 	"github.com/luminyra/crate/internal/adapter/outbound"
 	"github.com/luminyra/crate/internal/adapter/persistence"
 	"github.com/luminyra/crate/internal/adapter/storage"
+	"github.com/luminyra/crate/internal/application/console"
 	"github.com/luminyra/crate/internal/application/files"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/disc"
@@ -30,6 +31,7 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/seal/workload"
 	"github.com/luminyra/srv"
+	"github.com/luminyra/wake"
 	wardsdk "github.com/luminyra/ward/sdk"
 	"github.com/luminyra/writ"
 	"github.com/luminyra/writ/otelwrit"
@@ -119,24 +121,19 @@ func registerAdapters(c *ioc.Container) {
 	})
 	c.Provide(func(c *ioc.Container) (*wardsdk.Verifier, error) {
 		cfg := c.Need[Config]()
-		jwks, url := cfg.Auth.JWKS, cfg.Auth.JWKSURL
-		if path, ok := strings.CutPrefix(url, wardHTTP); ok {
-			client := c.Need[wardClient]()
-			jwks.Client, url = client.Client, client.Origin+path
-			// Without an identity, ward is called in the clear on the private
-			// network that Consul describes.
-			jwks.AllowHTTP = true
-		} else if id := c.Need[membership]().identity; id != nil {
-			// ward's keys come from ward itself, over mutual TLS.
-			jwks.Client = id.HTTPClient("ward")
-		}
-		v, err := wardsdk.NewVerifier(wardsdk.VerifierConfig{
-			Issuer: cfg.Auth.Issuer, Apps: cfg.AppIDs(), JWKSURL: url, JWKS: jwks, Leeway: cfg.Auth.Leeway, GatewaySecrets: cfg.Auth.GatewaySecrets,
-		})
+		return newVerifier(c, cfg.AppIDs(), cfg.Auth.GatewaySecrets)
+	})
+	c.Provide(func(c *ioc.Container) (consoleVerifier, error) {
+		// Without gateway secrets: a gateway's signed headers make no operator.
+		v, err := newVerifier(c, []string{c.Need[Config]().Console.App}, nil)
+		return consoleVerifier{v}, err
+	})
+	c.Provide(func(c *ioc.Container) (*wake.Recorder, error) {
+		store, err := wake.NewSQL(c.Need[*cask.DB](), wake.SQLConfig{Table: "crate_audit"})
 		if err != nil {
-			return nil, srv.UsageError(fmt.Errorf("auth: %w", err))
+			return nil, fmt.Errorf("audit: %w", err)
 		}
-		return v, nil
+		return wake.New(store, wake.Options{})
 	})
 	c.Provide(func(c *ioc.Container) (natsConn, error) {
 		nc, err := dovenats.Connect(c.Need[Config]().NATS, dovenats.ConnectOptions{Name: "crate", Logger: c.Need[*slog.Logger]()})
@@ -153,6 +150,45 @@ func registerAdapters(c *ioc.Container) {
 		return js, nil
 	})
 	c.Provide(newFiles)
+	c.Provide(func(c *ioc.Container) (*console.Service, error) {
+		cfg := c.Need[Config]()
+		return &console.Service{
+			Store: persistence.New(c.Need[*cask.DB]()), Apps: cfg.consoleApps(), Audit: c.Need[*wake.Recorder](), KeepAudit: cfg.Console.AuditRetention,
+			Layers: layers(c),
+		}, nil
+	})
+}
+
+// consoleVerifier checks the access tokens of the console's app.
+type consoleVerifier struct{ *wardsdk.Verifier }
+
+// newVerifier checks ward's access tokens of apps and, with secrets, the
+// identity headers that a gateway signed.
+func newVerifier(c *ioc.Container, apps, secrets []string) (*wardsdk.Verifier, error) {
+	cfg := c.Need[Config]()
+	jwks, url := cfg.Auth.JWKS, cfg.Auth.JWKSURL
+	if path, ok := strings.CutPrefix(url, wardHTTP); ok {
+		client := c.Need[wardClient]()
+		jwks.Client, url = client.Client, client.Origin+path
+		// Without an identity, ward is called in the clear on the private
+		// network that Consul describes.
+		jwks.AllowHTTP = true
+	} else if id := c.Need[membership]().identity; id != nil {
+		// ward's keys come from ward itself, over mutual TLS.
+		jwks.Client = id.HTTPClient("ward")
+	}
+	v, err := wardsdk.NewVerifier(wardsdk.VerifierConfig{
+		Issuer: cfg.Auth.Issuer, Apps: apps, JWKSURL: url, JWKS: jwks, Leeway: cfg.Auth.Leeway, GatewaySecrets: secrets,
+	})
+	if err != nil {
+		return nil, srv.UsageError(fmt.Errorf("auth: %w", err))
+	}
+	return v, nil
+}
+
+// layers are the outermost layers of every use case.
+func layers(c *ioc.Container) []writ.Layer {
+	return []writ.Layer{otelwrit.Middleware(c.Need[*telemetry.Instruments]()), writ.Log(c.Need[*slog.Logger](), writ.RefusedWhen(file.Refusal))}
 }
 
 // newFiles assembles the use cases.
@@ -174,8 +210,9 @@ func newFiles(c *ioc.Container) (*files.Service, error) {
 		Store: persistence.New(db), Storage: c.Need[*storage.Storage](), Meter: c.Need[*meter.Metrics](), Apps: cfg.apps(),
 		Rules:      file.Rules{SingleUpTo: cfg.Upload.SingleUpTo, PartSize: cfg.Upload.PartSize, CompleteWithin: cfg.Upload.CompleteWithin},
 		AddressTTL: cfg.Upload.TTL,
-		Layers:     []writ.Layer{otelwrit.Middleware(c.Need[*telemetry.Instruments]()), writ.Log(logger, writ.RefusedWhen(file.Refusal))},
+		Layers:     layers(c),
 		Commit:     events.Commit(db, box),
+		Audit:      c.Need[*wake.Recorder](),
 		Logger:     logger,
 	}
 	if cfg.Imgproxy.Enabled() {

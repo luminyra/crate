@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/luminyra/crate/internal/application/audit"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/writ"
 )
@@ -34,6 +35,8 @@ type Service struct {
 	// Commit runs each command that writes in a transaction of the Store and
 	// stages the integration events of what it changed in the same one.
 	Commit writ.Layer
+	// Audit records what operators do. Nil records nothing.
+	Audit audit.Recorder
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -53,6 +56,8 @@ type useCases struct {
 	erase    writ.Command[eraseFile, erased]
 	expire   writ.Command[expireFile, erased]
 	uploader writ.Command[UploaderDeleted, struct{}]
+	operator writ.Command[DeleteByOperator, erased]
+	open     writ.Command[OpenFile, Opened]
 
 	parts     writ.Query[GetPartAddresses, []PartAddress]
 	get       writ.Query[GetFile, file.State]
@@ -80,6 +85,8 @@ func (s *Service) useCases() *useCases {
 			erase:    writ.NewCommand("files.EraseFile", eraseFileHandler{s}, writes...),
 			expire:   writ.NewCommand("files.ExpireFile", expireFileHandler{s}, writes...),
 			uploader: writ.NewCommand("files.UploaderDeleted", uploaderDeleted{s}, plain...),
+			operator: writ.NewCommand("files.DeleteByOperator", deleteByOperator{s}, writes...),
+			open:     writ.NewCommand("files.OpenFile", openFile{s}, writes...),
 
 			parts:     writ.NewQuery("files.GetPartAddresses", writ.Func[GetPartAddresses, []PartAddress](s.partAddresses), plain...),
 			get:       writ.NewQuery("files.GetFile", writ.Func[GetFile, file.State](s.getFile), plain...),

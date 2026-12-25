@@ -162,6 +162,45 @@ func (s *Store) Hold(ctx context.Context, app, uploader string, n, bytes int64) 
 	return nil
 }
 
+// slot is that of the counters in which a file is counted, always the same.
+const slot = "ascii(right(@key::text, 1)) % 8"
+
+// Count adds to the counters of the file's purpose and of the day of its
+// upload, always in this order, so that no two transactions wait for each
+// other.
+func (s *Store) Count(ctx context.Context, st file.State) error {
+	args := cask.Args{"app": st.App, "key": st.Key, "purpose": st.Purpose, "day": day(st.CreatedAt), "size": st.Size}
+	total, daily := "", "uploads"
+	switch {
+	case st.Status == file.Ready:
+		total = `INSERT INTO purpose_totals AS t (app_id, purpose, slot, files, bytes) VALUES (@app, @purpose, ` + slot + `, 1, @size)
+			ON CONFLICT (app_id, purpose, slot) DO UPDATE SET files = t.files + 1, bytes = t.bytes + EXCLUDED.bytes`
+		daily = "completed"
+	case st.Status == file.Deleted && !st.CompletedAt.IsZero():
+		// The day keeps it as an upload that was completed.
+		total = "UPDATE purpose_totals SET files = files - 1, bytes = bytes - @size WHERE app_id = @app AND purpose = @purpose AND slot = " + slot
+		daily = ""
+	case st.Status == file.Deleted:
+		daily = "abandoned"
+	}
+	if total != "" {
+		if _, err := s.db.Exec(ctx, total, args); err != nil {
+			return err
+		}
+	}
+	if daily == "" {
+		return nil
+	}
+	bytes := "0"
+	if daily == "completed" {
+		bytes = "@size"
+	}
+	_, err := s.db.Exec(ctx, `INSERT INTO upload_days AS d (app_id, day, purpose, slot, `+daily+`, completed_bytes)
+		VALUES (@app, @day::date, @purpose, `+slot+`, 1, `+bytes+`)
+		ON CONFLICT (app_id, day, purpose, slot) DO UPDATE SET `+daily+` = d.`+daily+` + 1, completed_bytes = d.completed_bytes + EXCLUDED.completed_bytes`, args)
+	return err
+}
+
 // Close closes uploader. It waits for the lock of the row, and so for the
 // uploads that are being admitted.
 func (s *Store) Close(ctx context.Context, app, uploader string, now time.Time) error {

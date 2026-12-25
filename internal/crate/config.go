@@ -46,9 +46,11 @@ type Config struct {
 	Download Download `toml:"download" env:"DOWNLOAD" reload:"restart"`
 	// Imgproxy makes the variants of images. Without a url there are none.
 	Imgproxy imgproxy.Config `toml:"imgproxy" env:"IMGPROXY" reload:"restart"`
-	CleanUp  CleanUp         `toml:"clean_up" env:"CLEAN_UP" reload:"restart"`
-	Webhooks Webhooks        `toml:"webhooks" env:"WEBHOOKS" reload:"restart"`
-	Events   Events          `toml:"events" env:"EVENTS" reload:"restart"`
+	// Console serves the API of a web console to those who operate crate.
+	Console  Console  `toml:"console" env:"CONSOLE" reload:"restart"`
+	CleanUp  CleanUp  `toml:"clean_up" env:"CLEAN_UP" reload:"restart"`
+	Webhooks Webhooks `toml:"webhooks" env:"WEBHOOKS" reload:"restart"`
+	Events   Events   `toml:"events" env:"EVENTS" reload:"restart"`
 	// NATS carries crate's events, with events.enabled, and ward's, with
 	// ward.events.enabled.
 	NATS      dovenats.Connection `toml:"nats" env:"NATS" reload:"restart"`
@@ -71,7 +73,7 @@ type App struct {
 	// ID is the app's ID, the aud of its access tokens. It is part of the
 	// path of the app's files in the bucket.
 	ID string `toml:"id"`
-	// Name is what people call the app, in the log. Empty is its ID.
+	// Name is what the console calls the app. Empty is its ID.
 	Name string `toml:"name"`
 	// Keys are the crate_sk_ keys its backends call crate with. List the old
 	// and the new one while a key rotates; crate key makes one.
@@ -238,6 +240,25 @@ type Download struct {
 	Lifetime time.Duration `toml:"lifetime" env:"LIFETIME" default:"1h"`
 	// Window is how long a file keeps the same address.
 	Window time.Duration `toml:"window" env:"WINDOW" default:"1h"`
+}
+
+// Console says who may use the operators' API, which a web console calls from
+// the browser.
+type Console struct {
+	// App is the ward app that operators sign in to, whose access tokens
+	// AdminService takes. Empty, crate does not serve AdminService.
+	App string `toml:"app" env:"APP"`
+	// AdminRoles are the roles in that app that let someone see what crate
+	// knows of files, open them and delete them, and ViewerRoles those that
+	// only let them see it.
+	AdminRoles  []string `toml:"admin_roles" env:"ADMIN_ROLES" default:"crate.admin"`
+	ViewerRoles []string `toml:"viewer_roles" env:"VIEWER_ROLES" default:"crate.viewer"`
+	// CORSOrigins are the origins that the console is served from, such as
+	// https://console.example.com. Pages of others cannot call AdminService.
+	CORSOrigins []string `toml:"cors_origins" env:"CORS_ORIGINS"`
+	// AuditRetention is how long the audit log keeps what operators did. Zero
+	// keeps it for good.
+	AuditRetention time.Duration `toml:"audit_retention" env:"AUDIT_RETENTION" default:"8760h"`
 }
 
 // CleanUp tunes the job that deletes what was abandoned or has expired, and

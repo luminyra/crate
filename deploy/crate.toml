@@ -8,6 +8,7 @@
 # events of one never reach another.
 [[apps]]
 id = ""
+# What the console calls it; its ID without a name.
 name = ""
 # The crate_sk_ keys the app's backends call crate with; crate key makes one.
 keys = []
@@ -127,6 +128,19 @@ window = "1h"
 url = ""
 key = ""
 salt = ""
+
+# The API of a web console, for the people who operate crate. Off until app names
+# the ward app that they sign in to, which must not be one of [[apps]]. Give
+# operators one of these roles in it.
+[console]
+app = ""
+admin_roles = ["crate.admin"]    # may also open and delete files
+viewer_roles = ["crate.viewer"]  # may see what crate knows of files
+# The origins that the console is served from, such as
+# "https://console.example.com".
+cors_origins = []
+# How long the audit log keeps what operators did; 0s is for good.
+audit_retention = "8760h"
 
 [clean_up]
 interval = "30s"

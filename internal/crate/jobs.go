@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/luminyra/crate/internal/application/console"
 	"github.com/luminyra/crate/internal/application/files"
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/obs/oteltick"
@@ -16,6 +17,9 @@ import (
 // left.
 const cleanUpTimeout = 4 * time.Minute
 
+// housekeepingEvery is how often old counters and audit events are dropped.
+const housekeepingEvery = time.Hour
+
 // jobs are what crate does every so often. Every replica runs them: each claims
 // the files that it takes.
 type jobs struct{ *tick.Scheduler }
@@ -26,6 +30,11 @@ func newJobs(c *ioc.Container) jobs {
 	s.Add(oteltick.Job(ins, tick.Job{
 		Name: "crate.clean-up", Schedule: interval(cfg.Interval), Overlap: tick.Skip, Timeout: cleanUpTimeout,
 		Run: func(ctx context.Context) error { return service.CleanUp(ctx, cfg.Batch) },
+	}))
+	// Also without a console: the counters go on, so that one can come later.
+	housekeeper := c.Need[*console.Service]()
+	s.Add(oteltick.Job(ins, tick.Job{
+		Name: "crate.housekeeping", Schedule: interval(housekeepingEvery), Overlap: tick.Skip, Timeout: cleanUpTimeout, Run: housekeeper.Housekeep,
 	}))
 	return jobs{s}
 }

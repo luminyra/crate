@@ -120,7 +120,10 @@ func (h admitUploadHandler) Handle(ctx context.Context, c admitUpload) (file.Sta
 	if err := s.Store.Admit(ctx, c.App, uploader, c.Size, limits, now); err != nil {
 		return file.State{}, err
 	}
-	return f.State(), s.Store.Save(ctx, f)
+	if err := s.Store.Save(ctx, f); err != nil {
+		return file.State{}, err
+	}
+	return f.State(), s.Store.Count(ctx, f.State())
 }
 
 // startUpload records the storage's name of a multipart upload.

@@ -28,6 +28,11 @@ type Store interface {
 	Admit(ctx context.Context, app, uploader string, size int64, limits *file.Limits, now time.Time) error
 	// Hold adds to what the uploader's completed files hold.
 	Hold(ctx context.Context, app, uploader string, files, bytes int64) error
+	// Count adds what just became of a file, which is in s, to the counters
+	// that operators see: an upload that was allowed, completed, or deleted.
+	// Call it after every other change of a transaction to a file or its
+	// uploader, since many wait for the same counters.
+	Count(ctx context.Context, s file.State) error
 	// Close lets an uploader upload no more, for good. Once it returns, every
 	// upload admitted before is committed.
 	Close(ctx context.Context, app, uploader string, now time.Time) error
@@ -81,6 +86,10 @@ type Storage interface {
 	// its content type and name. It is the same for a while, so that it can be
 	// cached: by anyone when shared, else by who asked alone.
 	DownloadAddress(s file.State, shared bool) (Address, error)
+	// OperatorAddress returns where a completed file is for an operator who
+	// looks at it, for ttl from now. No cache keeps it. A browser saves it when
+	// attachment is set, and else shows what it can show safely.
+	OperatorAddress(s file.State, attachment bool, ttl time.Duration) (Address, error)
 	// Start starts a multipart upload of a pending file and returns the
 	// storage's name of it.
 	Start(ctx context.Context, s file.State) (string, error)
