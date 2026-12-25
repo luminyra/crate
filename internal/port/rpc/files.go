@@ -175,6 +175,10 @@ func downloadURLs(ctx context.Context, s *files.Service, c files.Caller, r *crat
 	}
 	out := &cratev1.GetDownloadURLsResponse{}
 	for _, d := range found {
+		if d.Unavailable {
+			out.UnavailableKeys = append(out.UnavailableKeys, d.File.Key)
+			continue
+		}
 		out.Downloads = append(out.Downloads, &cratev1.Download{File: fileOf(d.File), Url: d.URL, ExpireTime: timestamp(d.ExpiresAt), VariantUrls: d.Variants})
 	}
 	return out, nil

@@ -11,11 +11,13 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/codec/toml"
+	"github.com/luminyra/conf"
 	"github.com/luminyra/conf/stored"
 	"github.com/luminyra/crate/internal/adapter/endpoints"
 	"github.com/luminyra/crate/internal/adapter/persistence/migrations"
@@ -81,13 +83,16 @@ type legacyWebhook struct {
 
 // readLegacy reads what moved out of a configuration file, whose other settings
 // are none of its business.
-func readLegacy(path string) (cfg legacyConfig, err error) {
+//
+// As crate did, it replaces each ${VAR}, and has the only variable
+// of what moved go before the file.
+func readLegacy(path string, lookup func(string) (string, bool)) (cfg legacyConfig, err error) {
 	data, err := os.ReadFile(path) //nolint:gosec // the operator names the file.
 	if err != nil {
 		return cfg, err
 	}
 	var all map[string]any
-	if err := toml.Unmarshal(data, &all); err != nil {
+	if err := conf.Expand(toml.Unmarshal, lookup)(data, &all); err != nil {
 		return cfg, fmt.Errorf("%s: %w", path, err)
 	}
 	keep := func(from map[string]any, names ...string) map[string]any {
@@ -106,6 +111,12 @@ func readLegacy(path string) (cfg legacyConfig, err error) {
 	}
 	if err := toml.Unmarshal(data, &cfg); err != nil {
 		return cfg, fmt.Errorf("%s: %w", path, err)
+	}
+	const private = "CRATE_WEBHOOKS_ALLOW_PRIVATE_NETWORKS"
+	if v, ok := lookup(private); ok {
+		if cfg.Webhooks.AllowPrivateNetworks, err = strconv.ParseBool(v); err != nil {
+			return cfg, errors.New("the environment variable " + private + " must be true or false")
+		}
 	}
 	if len(cfg.Apps) == 0 {
 		return cfg, fmt.Errorf("%s has no [[apps]]: there is nothing to import", path)
@@ -300,7 +311,11 @@ func Import(ctx context.Context, args []string, o Options, stdout io.Writer) (er
 	yes := func(arg string) bool { return arg == "-yes" || arg == "--yes" }
 	write := slices.ContainsFunc(rest, yes)
 	rest = slices.DeleteFunc(slices.Clone(rest), yes)
-	old, err := readLegacy(path)
+	lookup := o.Lookup
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	old, err := readLegacy(path, lookup)
 	if err != nil {
 		return srv.UsageError(fmt.Errorf("crate import: %w", err))
 	}

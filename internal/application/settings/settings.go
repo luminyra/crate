@@ -32,6 +32,9 @@ type App struct {
 	// one that is off stays, and goes with its users.
 	Enabled bool
 	Rules
+	// Private are the purposes whose files were for the backend alone when the
+	// Rules were saved last, also while these cannot be read. Nil is not known.
+	Private []string
 	// WardKey is one of the app's secret keys at ward, sealed, with which
 	// "crate user delete" asks who was deleted, and WardKeyHint its end.
 	WardKey, WardKeyHint string
@@ -97,14 +100,18 @@ type Store interface {
 	Apps(ctx context.Context) ([]App, error)
 	// App returns an app, or file.ErrUnknownApp.
 	App(ctx context.Context, id string) (App, error)
+	// Hold is App for a change of it. Until the transaction ends, nobody uploads
+	// to the app, and what was being admitted has been.
+	Hold(ctx context.Context, id string) (App, error)
 	AddApp(ctx context.Context, a App) error
 	SaveApp(ctx context.Context, a App) error
 	// DeleteApp deletes an app with its keys and webhook.
 	DeleteApp(ctx context.Context, id string) error
 	// AppUsed reports whether something is kept of anyone who uploaded to the
-	// app, and PurposeUsed whether a purpose has files, pending ones included.
+	// app, and PurposesUsed lists the purposes that have files, pending ones
+	// included.
 	AppUsed(ctx context.Context, id string) (bool, error)
-	PurposeUsed(ctx context.Context, app, purpose string) (bool, error)
+	PurposesUsed(ctx context.Context, app string) ([]string, error)
 
 	// Keys lists the keys of an app, the oldest first.
 	Keys(ctx context.Context, app string) ([]Key, error)

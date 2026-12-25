@@ -121,6 +121,9 @@ func registerService(c *ioc.Container) {
 		}
 		lifecycle.Add(
 			srv.Hook("migrations", func(ctx context.Context) error { return db.Migrate(ctx, migrations.FS) }, nil),
+			srv.Hook("buckets", func(ctx context.Context) error {
+				return checkBuckets(ctx, c.Need[*persistence.Store](), cfg.Storage.buckets())
+			}, nil),
 			srv.Hook("settings", func(ctx context.Context) error {
 				return loadSettings(ctx, c.Need[*persistence.Store]().Settings(), c.Need[*safe.Keyring](), use, logger)
 			}, nil),

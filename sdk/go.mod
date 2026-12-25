@@ -3,7 +3,7 @@ module github.com/luminyra/crate/sdk
 go 1.27
 
 require (
-	github.com/luminyra/crate/api v0.1.0
+	github.com/luminyra/crate/api v0.1.1-0.20261225221444-d2af5ab6c2d0
 	github.com/luminyra/crate/event v0.1.1-0.20261225133348-1c2a5218bc95
 	github.com/luminyra/disc v0.6.0
 	github.com/luminyra/dove v0.6.0

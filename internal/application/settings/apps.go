@@ -51,6 +51,7 @@ func (s *Service) AddApp(ctx context.Context, a App) (App, error) {
 	case !errors.Is(err, file.ErrUnknownApp):
 		return App{}, err
 	}
+	a = a.noted()
 	a.CreateTime = s.now()
 	a.UpdateTime = a.CreateTime
 	if err := s.Store.AddApp(ctx, a); err != nil {
@@ -114,14 +115,15 @@ func (h updateApp) Handle(ctx context.Context, c UpdateApp) (App, error) {
 }
 
 // change returns an app for a change of it or of what it has, with others kept
-// from changing any settings until the transaction of ctx ends, and the revision
+// from changing any settings, and uploads to the app from being admitted, until
+// the transaction of ctx ends, and the revision
 // that the change makes.
 func (s *Service) change(ctx context.Context, id string) (App, int64, error) {
 	revision, err := s.Store.Touch(ctx)
 	if err != nil {
 		return App{}, 0, err
 	}
-	a, err := s.Store.App(ctx, id)
+	a, err := s.Store.Hold(ctx, id)
 	return a, revision, err
 }
 
@@ -130,6 +132,7 @@ func (s *Service) saveApp(ctx context.Context, a App, revision int64, action str
 		// Saving the row would write over what is there to be repaired.
 		return App{}, file.Invalid("app_id", "The settings of the app cannot be read. Save them anew first.")
 	}
+	a = a.noted()
 	a.Revision, a.UpdateTime = revision, s.now()
 	if err := s.Store.SaveApp(ctx, a); err != nil {
 		return App{}, err
@@ -151,24 +154,61 @@ func (s *Service) Supported(r Rules) error {
 }
 
 // usable checks that next fits crate's configuration and the files that a has.
+// It goes by the purposes that the files name, and not by the rules of before,
+// which may be unreadable.
 func (s *Service) usable(ctx context.Context, a App, next Rules) error {
 	if err := s.Supported(next); err != nil {
 		return err
 	}
-	for _, p := range a.Purposes {
-		if _, ok := next.purpose(p.Name); ok {
-			continue
-		}
-		used, err := s.Store.PurposeUsed(ctx, a.ID, p.Name)
-		if err != nil {
-			return err
-		}
-		if used {
-			return errs.Wrap(file.ErrPurposeInUse, "purpose "+p.Name, file.Field.Attr("purposes"),
-				errs.Public.Attr("The purpose "+p.Name+" has files, so it can be neither removed nor renamed. Close it instead: it takes no more files then."))
+	used, err := s.Store.PurposesUsed(ctx, a.ID)
+	if err != nil {
+		return err
+	}
+	var gone, opened []string
+	for _, name := range used {
+		p, ok := next.purpose(name)
+		switch {
+		case !ok:
+			gone = append(gone, name)
+		case p.Downloads == file.ToApp && a.private(name):
+			opened = append(opened, name)
 		}
 	}
+	refuse := func(names []string, one, more string) error {
+		list := strings.Join(names, ", ")
+		message := "The purpose " + list + " " + one
+		if len(names) > 1 {
+			message = "The purposes " + list + " " + more
+		}
+		return errs.Wrap(file.ErrPurposeInUse, message, file.Field.Attr("purposes"), errs.Public.Attr(message))
+	}
+	switch {
+	case len(gone) > 0:
+		return refuse(gone, "has files, so it can be neither removed nor renamed. Close it instead: it takes no more files then.",
+			"have files, so they can be neither removed nor renamed. Close them instead: they take no more files then.")
+	case len(opened) > 0:
+		return refuse(opened, "has files that only the backend could give out, which everyone in the app who holds a key could read then. Make another purpose for files that the app may read.",
+			"have files that only the backend could give out, which everyone in the app who holds a key could read then. Make other purposes for files that the app may read.")
+	}
 	return nil
+}
+
+// private reports whether the files of a purpose were for the backend alone, or
+// may have been, as when that is not known.
+func (a App) private(name string) bool {
+	p, ok := a.purpose(name)
+	return a.Private == nil || slices.Contains(a.Private, name) || ok && p.Downloads != file.ToApp
+}
+
+// noted returns a with what Private says of its Rules.
+func (a App) noted() App {
+	a.Private = []string{}
+	for _, p := range a.Purposes {
+		if p.Downloads != file.ToApp {
+			a.Private = append(a.Private, p.Name)
+		}
+	}
+	return a
 }
 
 // UpdateApp replaces the rules of an app.

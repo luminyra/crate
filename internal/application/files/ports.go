@@ -20,6 +20,11 @@ type Store interface {
 	// tracks its events. A lost race is an error matching writ.ErrConflict.
 	Save(ctx context.Context, f *file.File) error
 
+	// Unchanged keeps the rules of an app from changing until the transaction
+	// ends, and reports whether they are still those of revision. If not it
+	// fails with file.ErrSettingsChanged, and with file.ErrUnknownApp once the
+	// app was deleted.
+	Unchanged(ctx context.Context, app string, revision int64) error
 	// Admit locks the uploader's counters until the transaction ends and,
 	// with limits, counts an upload of size bytes at now. It fails with
 	// file.ErrLimited when that would exceed limits, and with
@@ -130,10 +135,14 @@ type Apps interface {
 	// crate does not have, and with file.ErrAppUnusable while its rules cannot
 	// be read.
 	App(id string) (App, error)
+	// Refresh reads the rules anew if they have changed.
+	Refresh(ctx context.Context) error
 }
 
 // App is what the use cases know of an app that crate serves.
 type App struct {
+	// Revision tells these rules from those of before and after.
+	Revision int64
 	Purposes map[string]file.Purpose
 	// Limits bound what each user and machine uploads in a day.
 	Limits file.Limits

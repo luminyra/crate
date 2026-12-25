@@ -2,7 +2,11 @@ package crate
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/crate/internal/adapter/endpoints"
@@ -50,6 +54,20 @@ func registerSettings(c *ioc.Container) {
 			Audit: c.Need[*wake.Recorder](), Layers: layers(c), Commit: writ.Transaction(c.Need[*cask.DB]()),
 		}, nil
 	})
+}
+
+// checkBuckets refuses a configuration that does not list every bucket that has
+// files: those would be out of reach, and never removed.
+func checkBuckets(ctx context.Context, store *persistence.Store, known []string) error {
+	astray, err := store.Astray(ctx, known)
+	if err != nil || len(astray) == 0 {
+		return err
+	}
+	var list []string
+	for _, name := range slices.Sorted(maps.Keys(astray)) {
+		list = append(list, fmt.Sprintf("%s (%d)", name, astray[name]))
+	}
+	return srv.UsageError(fmt.Errorf("storage.buckets: files are in buckets that the configuration does not list, by the number of files: %s; list them again", strings.Join(list, ", ")))
 }
 
 // loadSettings seals again what an earlier key sealed, and reads the settings

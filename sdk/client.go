@@ -21,6 +21,9 @@ const Backend = "backend"
 // ErrNoFile reports a key that names no completed file of the app.
 var ErrNoFile = errors.New("crate: no such file")
 
+// ErrUnavailable reports a file whose storage is out of reach for now.
+var ErrUnavailable = errors.New("crate: the storage of the file is out of reach")
+
 // ClientConfig says how a backend reaches crate.
 type ClientConfig struct {
 	// Address is crate's gRPC address: host:port, or disc:///crate with a discoverer.
@@ -83,23 +86,28 @@ func (c *Client) File(ctx context.Context, key string) (*cratev1.File, error) {
 // DownloadURLs returns where the completed files among keys are, in the order
 // of the keys, for the backend to give to whom it likes: anyone who holds such
 // an address can read the file until it expires. variants name variants of
-// images to return as well. It takes at most 100 keys.
+// images to return as well. It takes at most 100 keys. A file that is out of
+// reach for now is left out as one that is not there is; the UnavailableKeys of
+// Files.GetDownloadURLs tell them apart.
 func (c *Client) DownloadURLs(ctx context.Context, keys []string, variants ...string) ([]*cratev1.Download, error) {
 	resp, err := c.Files.GetDownloadURLs(ctx, &cratev1.GetDownloadURLsRequest{Keys: keys, Variants: variants})
 	return resp.GetDownloads(), err
 }
 
 // DownloadURL is DownloadURLs for one file. It fails with ErrNoFile when key
-// names no completed file.
+// names no completed file, and with ErrUnavailable when crate has it and its
+// storage is out of reach.
 func (c *Client) DownloadURL(ctx context.Context, key string, variants ...string) (*cratev1.Download, error) {
-	found, err := c.DownloadURLs(ctx, []string{key}, variants...)
-	if err != nil {
+	resp, err := c.Files.GetDownloadURLs(ctx, &cratev1.GetDownloadURLsRequest{Keys: []string{key}, Variants: variants})
+	switch {
+	case err != nil:
 		return nil, err
-	}
-	if len(found) == 0 {
+	case len(resp.GetUnavailableKeys()) > 0:
+		return nil, ErrUnavailable
+	case len(resp.GetDownloads()) == 0:
 		return nil, ErrNoFile
 	}
-	return found[0], nil
+	return resp.GetDownloads()[0], nil
 }
 
 // ListOptions select the files that List returns.

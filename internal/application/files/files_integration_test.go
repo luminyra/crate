@@ -88,6 +88,8 @@ func (s served) App(id string) (files.App, error) {
 	return app, nil
 }
 
+func (s served) Refresh(context.Context) error { return nil }
+
 func (s served) IDs() []string { return slices.Sorted(maps.Keys(s)) }
 
 // fixture is the use cases of two apps over PostgreSQL and an S3 server in the
@@ -108,6 +110,10 @@ func (f *fixture) advance(d time.Duration) { f.skew.Add(int64(d)) }
 func setUp(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, ctx: t.Context(), db: casktest.Open(t, env, migrations.FS), s3: s3test.New(t), meter: &counts{}}
+	if _, err := f.db.Exec(f.ctx, `INSERT INTO apps (app_id, enabled, settings, private, revision, created_at, updated_at)
+		SELECT id, true, '{}', '[]', 0, now(), now() FROM unnest(ARRAY['shop', 'blog']) id`); err != nil {
+		t.Fatal(err)
+	}
 	st, err := storage.New(storage.Config{Config: f.s3.Config(), Timeout: 5 * time.Second, Lifetime: time.Hour, Window: time.Hour})
 	if err != nil {
 		t.Fatal(err)

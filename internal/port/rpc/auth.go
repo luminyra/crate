@@ -8,6 +8,7 @@ package rpc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -109,8 +110,8 @@ func (a *Auth) Authenticate(ctx context.Context, authorization string) (context.
 	scheme, key, _ := strings.Cut(authorization, " ")
 	if !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(key, settings.KeyPrefix) {
 		ctx, err := a.Verifier.Authenticate(ctx, authorization)
-		if errors.Is(err, apps.ErrNoApps) {
-			err = errNoApp
+		if errors.Is(err, apps.ErrNotServed) {
+			err = fmt.Errorf("%w: %w", errNoApp, err)
 		}
 		return ctx, err
 	}

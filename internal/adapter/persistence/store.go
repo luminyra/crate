@@ -111,6 +111,40 @@ func (s *Store) Save(ctx context.Context, f *file.File) error {
 	return nil
 }
 
+// Unchanged implements files.Store. It holds the row, which a change of the app's
+// rules writes, and so waits for it.
+func (s *Store) Unchanged(ctx context.Context, app string, revision int64) error {
+	found, err := s.db.List[int64](ctx, "SELECT revision FROM apps WHERE app_id = @app FOR SHARE", cask.Args{"app": app})
+	switch {
+	case err != nil:
+		return err
+	case len(found) == 0:
+		return file.ErrUnknownApp
+	case found[0] != revision:
+		return file.ErrSettingsChanged
+	}
+	return nil
+}
+
+// Astray returns how many files there are in each bucket that is not one of
+// known, those that are still to be removed from the storage among them.
+func (s *Store) Astray(ctx context.Context, known []string) (map[string]int64, error) {
+	type bucketPO struct {
+		Name  string `db:"bucket"`
+		Files int64  `db:"files"`
+	}
+	found, err := s.db.List[bucketPO](ctx, `WITH RECURSIVE b AS (
+			(SELECT bucket FROM files ORDER BY bucket LIMIT 1)
+			UNION ALL SELECT (SELECT f.bucket FROM files f WHERE f.bucket > b.bucket ORDER BY f.bucket LIMIT 1) FROM b WHERE b.bucket IS NOT NULL)
+		SELECT bucket, (SELECT count(*) FROM files f WHERE f.bucket = b.bucket) AS files FROM b WHERE bucket IS NOT NULL AND bucket NOT IN (@known)`,
+		cask.Args{"known": known})
+	out := map[string]int64{}
+	for _, b := range found {
+		out[b.Name] = b.Files
+	}
+	return out, err
+}
+
 // Admit counts an upload with one upsert, whose condition holds under the lock
 // of the uploader's row: of uploads at the same time, the first that fit are
 // counted and the rest change nothing.

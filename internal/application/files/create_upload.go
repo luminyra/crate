@@ -38,6 +38,13 @@ type createUpload struct{ s *Service }
 func (h createUpload) Handle(ctx context.Context, c CreateUpload) (Upload, error) {
 	s := h.s
 	st, err := s.useCases().admit.Handle(ctx, admitUpload(c))
+	for try := 1; errors.Is(err, file.ErrSettingsChanged) && try < attempts; try++ {
+		// This replica has not heard of the change yet.
+		if err := s.Apps.Refresh(ctx); err != nil {
+			return Upload{}, err
+		}
+		st, err = s.useCases().admit.Handle(ctx, admitUpload(c))
+	}
 	if err != nil {
 		return Upload{}, err
 	}
@@ -90,7 +97,9 @@ func (s *Service) CreateUpload(ctx context.Context, c CreateUpload) (Upload, err
 }
 
 // admitUpload records an upload that the purpose takes from the caller and
-// that their limits allow.
+// that their limits allow. The rules that this replica has must be those that
+// the database has now: a file of a purpose, or an app, that is gone would never
+// be deleted.
 type admitUpload CreateUpload
 
 type admitUploadHandler struct{ s *Service }
@@ -99,6 +108,9 @@ func (h admitUploadHandler) Handle(ctx context.Context, c admitUpload) (file.Sta
 	s := h.s
 	app, err := s.Apps.App(c.App)
 	if err != nil {
+		return file.State{}, err
+	}
+	if err := s.Store.Unchanged(ctx, c.App, app.Revision); err != nil {
 		return file.State{}, err
 	}
 	p, ok := app.Purposes[c.Purpose]

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	adminv1 "github.com/luminyra/crate/api/gen/go/crate/admin/v1"
@@ -29,6 +30,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -125,9 +127,9 @@ func (d *desk) expect(what string, err error, want string) {
 
 // sql changes the database by hand, as crate never does, and has every replica
 // read the settings again.
-func (d *desk) sql(stmt string, args ...any) {
+func (d *desk) sql(stmt string) {
 	d.t.Helper()
-	if _, err := d.db.ExecContext(d.t.Context(), stmt, args...); err != nil {
+	if _, err := d.db.ExecContext(d.t.Context(), stmt); err != nil {
 		d.t.Fatal(err)
 	}
 	if _, err := d.db.ExecContext(d.t.Context(), "UPDATE settings_revision SET revision = revision + 1"); err != nil {
@@ -193,6 +195,67 @@ func (e *env) reads(what, token, key string, want []byte) {
 func (e *env) create(token, purpose, contentType string, size int) answer {
 	e.t.Helper()
 	return e.call("POST", "/v1/files/uploads", token, nil, map[string]any{"purpose": purpose, "contentType": contentType, "size": size}, nil)
+}
+
+// Who saves settings anew that cannot be read can neither leave out a purpose
+// that has files nor open what was for the backend alone.
+func TestRepairKeepsPurposes(t *testing.T) {
+	d := openDesk(t)
+	ada, bob := d.token("shop", unique("ada")), d.token("shop", unique("bob"))
+	picture := pngOf(t, 8, 8)
+	avatar := d.upload(ada, "avatar", "image/png", picture)
+	contract := d.upload(ada, "contract", "application/pdf", []byte("%PDF-1.7"))
+	was := d.app("shop")
+	d.sql(`UPDATE apps SET settings = '"broken"' WHERE app_id = 'shop'`)
+	x := d.again() // which has nothing from before.
+	save := func(change func(*adminv1.UpdateAppRequest)) error {
+		r := &adminv1.UpdateAppRequest{AppId: "shop", Revision: was.GetRevision(), Enabled: true, Limits: was.GetApp().GetLimits()}
+		for _, p := range was.GetApp().GetPurposes() {
+			r.Purposes = append(r.Purposes, proto.CloneOf(p))
+		}
+		change(r)
+		_, err := x.UpdateApp(x.setter, r)
+		return err
+	}
+	err := save(func(r *adminv1.UpdateAppRequest) { r.Purposes = nil })
+	x.expect("forget every purpose", err, "CRATE_PURPOSE_IN_USE")
+	if !strings.Contains(err.Error(), "avatar, contract") {
+		t.Errorf("does not name what is missing: %v", err)
+	}
+	x.expect("forget one", save(func(r *adminv1.UpdateAppRequest) {
+		r.Purposes = slices.DeleteFunc(r.Purposes, func(p *adminv1.Purpose) bool { return p.GetName() == "avatar" })
+	}), "CRATE_PURPOSE_IN_USE")
+	x.expect("open the contracts", save(func(r *adminv1.UpdateAppRequest) {
+		d.purpose(r, "contract").Downloads = adminv1.Downloads_DOWNLOADS_APP
+	}), "CRATE_PURPOSE_IN_USE")
+	x.expect("save it as it was", save(func(*adminv1.UpdateAppRequest) {}), "")
+	x.reads("the avatar", bob, avatar.Key, picture)
+	if got := x.downloads(bob, []string{contract.Key}); len(got.Downloads) != 0 {
+		t.Error("another user reads a contract")
+	}
+}
+
+// crate does not start without a bucket that has files.
+func TestBucketWithFilesMustBeListed(t *testing.T) {
+	d := openDesk(t)
+	must[*adminv1.AppSettings](t)(d.update("shop", func(r *adminv1.UpdateAppRequest) { d.purpose(r, "avatar").Bucket = s3test.Other }))
+	raw, err := os.ReadFile(d.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "crate.toml")
+	if err := os.WriteFile(path, bytes.Replace(raw, []byte(`"archive"`), nil, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := *d.env
+	other.config = path
+	other.run() // the bucket has no file yet.
+	d.upload(d.token("shop", unique("ada")), "avatar", "image/png", pngOf(t, 8, 8))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := crate.Run(ctx, []string{"-config", path}, d.options()); err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "archive (1)") {
+		t.Errorf("started without the bucket: %v", err)
+	}
 }
 
 // Files that were uploaded stay readable whatever becomes of their purpose: its
@@ -261,14 +324,20 @@ func TestPurposeChanges(t *testing.T) {
 		return d.count("SELECT count(*) FROM files WHERE key = $1 AND status <> 'deleted'", fresh.Key) == 0
 	})
 
-	// Who may download is decided anew, for old files too.
-	must[*adminv1.AppSettings](t)(d.update("shop", func(r *adminv1.UpdateAppRequest) {
+	// What only the backend could give out is not opened to the app.
+	_, err := d.update("shop", func(r *adminv1.UpdateAppRequest) {
 		d.purpose(r, "contract").Downloads = adminv1.Downloads_DOWNLOADS_APP
-	}))
-	d.reads("a contract that is for the app now", bob, contract.Key, pdf)
+	})
+	d.expect("open a purpose with files of the backend", err, "CRATE_PURPOSE_IN_USE")
+	if !strings.Contains(err.Error(), "contract") || !strings.Contains(err.Error(), "Make another purpose") {
+		t.Errorf("the refusal does not say what to do: %v", err)
+	}
+	if got := d.downloads(bob, []string{contract.Key}); len(got.Downloads) != 0 {
+		t.Error("another user reads a contract")
+	}
 
 	// It has files: it cannot go or change its name, and can be closed.
-	_, err := d.update("shop", func(r *adminv1.UpdateAppRequest) { r.Purposes = r.Purposes[:1] })
+	_, err = d.update("shop", func(r *adminv1.UpdateAppRequest) { r.Purposes = r.Purposes[:1] })
 	d.expect("remove a purpose with files", err, "CRATE_PURPOSE_IN_USE")
 	_, err = d.update("shop", func(r *adminv1.UpdateAppRequest) { d.purpose(r, "contract").Name = "deed" })
 	d.expect("rename a purpose with files", err, "CRATE_PURPOSE_IN_USE")
@@ -277,10 +346,13 @@ func TestPurposeChanges(t *testing.T) {
 		t.Errorf("a closed purpose: %d %s", a.status, a.body)
 	}
 	d.reads("a file of a closed purpose", ada, contract.Key, pdf)
-	// Without files, it goes.
+	// Without files, it opens, and goes.
 	if err := d.shop.Delete(t.Context(), contract.Key); err != nil {
 		t.Fatal(err)
 	}
+	must[*adminv1.AppSettings](t)(d.update("shop", func(r *adminv1.UpdateAppRequest) {
+		d.purpose(r, "contract").Downloads = adminv1.Downloads_DOWNLOADS_APP
+	}))
 	must[*adminv1.AppSettings](t)(d.update("shop", func(r *adminv1.UpdateAppRequest) {
 		r.Purposes = slices.DeleteFunc(r.Purposes, func(p *adminv1.Purpose) bool { return p.GetName() == "contract" })
 	}))
@@ -387,7 +459,7 @@ func TestAppSettings(t *testing.T) {
 	if got := usage(d.shop); got != "CRATE_UNKNOWN_APP" {
 		t.Errorf("the backend of an app that is off: %s", got)
 	}
-	if a := d.create(d.token("shop", adas), "avatar", "image/png", 5); a.reason() != "CRATE_UNKNOWN_APP" {
+	if a := d.create(d.token("shop", adas), "avatar", "image/png", 5); a.status != http.StatusForbidden || a.reason() != "CRATE_UNKNOWN_APP" {
 		t.Errorf("a user of an app that is off: %d %s", a.status, a.body)
 	}
 	d.wardDeletes("user.deleted", "shop", adas)
@@ -596,6 +668,7 @@ func TestRotateSecrets(t *testing.T) {
 func TestImport(t *testing.T) {
 	d := openDesk(t)
 	dir := t.TempDir()
+	vars := map[string]string{} // of the environment.
 	run := func(text string, args ...string) (string, error) {
 		t.Helper()
 		old := filepath.Join(dir, "old.toml")
@@ -605,6 +678,9 @@ func TestImport(t *testing.T) {
 		// A collector that is away holds no command back.
 		o := d.options()
 		o.Lookup = func(name string) (string, bool) {
+			if value, ok := vars[name]; ok {
+				return value, ok
+			}
 			value, ok := map[string]string{"CRATE_TELEMETRY_OTLP_ENDPOINT": "127.0.0.1:1", "CRATE_TELEMETRY_OTLP_INSECURE": "true"}[name]
 			return value, ok
 		}
@@ -653,6 +729,19 @@ on_uploader_deleted = "keep"`) + "[ward.secret_keys]\nnews = \"sk_news\"\n"
 	}
 	if n := d.count("SELECT count(*) FROM apps"); n != 0 || strings.Contains(out, key) || strings.Contains(out, "sk_news") {
 		t.Errorf("%d apps before the import, or it shows a key", n)
+	}
+	// The file may refer to the environment, which crate replaced too.
+	hidden := strings.Replace(good, key, "${BACKEND_KEY}", 1)
+	if _, err := run(hidden, "-yes"); err == nil || !strings.Contains(err.Error(), "BACKEND_KEY") {
+		t.Errorf("a reference to nothing: %v", err)
+	}
+	vars["BACKEND_KEY"], vars["CRATE_WEBHOOKS_ALLOW_PRIVATE_NETWORKS"] = key, "perhaps"
+	if _, err := run(hidden); err == nil || !strings.Contains(err.Error(), "CRATE_WEBHOOKS_ALLOW_PRIVATE_NETWORKS") || strings.Contains(err.Error(), "perhaps") {
+		t.Errorf("a variable that cannot be read: %v", err)
+	}
+	vars["CRATE_WEBHOOKS_ALLOW_PRIVATE_NETWORKS"] = "true"
+	if out, err := run(strings.Replace(hidden, "allow_private_networks = true", "", 1)); err != nil || !strings.Contains(out, "keys       1") || !strings.Contains(out, "allow_networks") {
+		t.Errorf("with variables: %v\n%s", err, out)
 	}
 	if out, err = run(good, "-yes"); err != nil || !strings.Contains(out, "imported 1 apps") {
 		t.Fatalf("%v\n%s", err, out)

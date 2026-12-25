@@ -2,6 +2,8 @@ package files
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -168,9 +170,12 @@ func (q GetDownloads) Validate() error {
 
 // Download is where a completed file is.
 type Download struct {
-	File      file.State
-	URL       string
-	ExpiresAt time.Time
+	File file.State
+	// Unavailable says that the storage cannot give the file now, and there is
+	// no address of it. The other files go on.
+	Unavailable bool
+	URL         string
+	ExpiresAt   time.Time
 	// Variants are the addresses of its variants, by name.
 	Variants map[string]string
 }
@@ -216,6 +221,11 @@ func (s *Service) getDownloads(ctx context.Context, q GetDownloads) ([]Download,
 			continue
 		}
 		a, err := s.Storage.DownloadAddress(f, shared)
+		if errors.Is(err, file.ErrUnavailable) {
+			s.Logger.ErrorContext(ctx, "a file has no address", slog.String("app", f.App), slog.Any("error", err))
+			out = append(out, Download{File: f, Unavailable: true})
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

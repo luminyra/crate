@@ -131,17 +131,20 @@ type variantJSON struct {
 	Quality int    `json:"quality,omitempty"`
 }
 
-const appColumns = "app_id, enabled, settings, ward_key, ward_key_hint, revision, created_at, updated_at"
+const appColumns = "app_id, enabled, settings, private, ward_key, ward_key_hint, revision, created_at, updated_at"
 
 // scanApp reads an app. What cannot be used of it is its Problem, and no error:
 // the other apps go on.
 func scanApp(r *sql.Rows) (settings.App, error) {
 	var a settings.App
-	var raw []byte
-	if err := r.Scan(&a.ID, &a.Enabled, &raw, &a.WardKey, &a.WardKeyHint, &a.Revision, &a.CreateTime, &a.UpdateTime); err != nil {
+	var raw, private []byte
+	if err := r.Scan(&a.ID, &a.Enabled, &raw, &private, &a.WardKey, &a.WardKeyHint, &a.Revision, &a.CreateTime, &a.UpdateTime); err != nil {
 		return a, err
 	}
 	a.CreateTime, a.UpdateTime = a.CreateTime.UTC(), a.UpdateTime.UTC()
+	if json.Unmarshal(private, &a.Private) != nil || a.Private == nil {
+		a.Private = nil // of which every purpose may be one.
+	}
 	var x rulesJSON
 	if err := json.Unmarshal(raw, &x); err != nil {
 		a.Problem = fmt.Errorf("%w: %w", settings.ErrUnreadable, err)
@@ -162,7 +165,9 @@ func scanApp(r *sql.Rows) (settings.App, error) {
 	return a, nil
 }
 
-func encodedRules(r settings.Rules) (string, error) {
+// encodedRules returns the settings and private columns of an app.
+func encodedRules(a settings.App) (rules, private string, err error) {
+	r := a.Rules
 	x := rulesJSON{Limits: limitsJSON{r.Limits.Uploads, r.Limits.Bytes}}
 	for _, p := range r.Purposes {
 		purpose := purposeJSON{
@@ -175,12 +180,22 @@ func encodedRules(r settings.Rules) (string, error) {
 		x.Purposes = append(x.Purposes, purpose)
 	}
 	raw, err := json.Marshal(x)
-	return string(raw), err
+	if err != nil {
+		return "", "", err
+	}
+	names, err := json.Marshal(a.Private)
+	return string(raw), string(names), err
 }
 
 // Apps implements settings.Store.
 func (s Settings) Apps(ctx context.Context) ([]settings.App, error) {
 	return rows(ctx, s.Store, scanApp, "SELECT "+appColumns+" FROM apps ORDER BY app_id")
+}
+
+// Hold implements settings.Store.
+func (s Settings) Hold(ctx context.Context, id string) (settings.App, error) {
+	found, err := rows(ctx, s.Store, scanApp, "SELECT "+appColumns+" FROM apps WHERE app_id = $1 FOR UPDATE", id)
+	return one(file.ErrUnknownApp, found, err)
 }
 
 // App implements settings.Store.
@@ -191,23 +206,23 @@ func (s Settings) App(ctx context.Context, id string) (settings.App, error) {
 
 // AddApp implements settings.Store.
 func (s Settings) AddApp(ctx context.Context, a settings.App) error {
-	raw, err := encodedRules(a.Rules)
+	raw, private, err := encodedRules(a)
 	if err != nil {
 		return err
 	}
-	_, err = s.exec(ctx, "INSERT INTO apps ("+appColumns+") VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8)",
-		a.ID, a.Enabled, raw, a.WardKey, a.WardKeyHint, a.Revision, a.CreateTime, a.UpdateTime)
+	_, err = s.exec(ctx, "INSERT INTO apps ("+appColumns+") VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7, $8, $9)",
+		a.ID, a.Enabled, raw, private, a.WardKey, a.WardKeyHint, a.Revision, a.CreateTime, a.UpdateTime)
 	return err
 }
 
 // SaveApp implements settings.Store.
 func (s Settings) SaveApp(ctx context.Context, a settings.App) error {
-	raw, err := encodedRules(a.Rules)
+	raw, private, err := encodedRules(a)
 	if err != nil {
 		return err
 	}
-	_, err = s.exec(ctx, "UPDATE apps SET enabled = $2, settings = $3::jsonb, ward_key = $4, ward_key_hint = $5, revision = $6, updated_at = $7 WHERE app_id = $1",
-		a.ID, a.Enabled, raw, a.WardKey, a.WardKeyHint, a.Revision, a.UpdateTime)
+	_, err = s.exec(ctx, "UPDATE apps SET enabled = $2, settings = $3::jsonb, private = $4::jsonb, ward_key = $5, ward_key_hint = $6, revision = $7, updated_at = $8 WHERE app_id = $1",
+		a.ID, a.Enabled, raw, private, a.WardKey, a.WardKeyHint, a.Revision, a.UpdateTime)
 	return err
 }
 
@@ -222,9 +237,17 @@ func (s Settings) AppUsed(ctx context.Context, id string) (bool, error) {
 	return value[bool](ctx, s.Store, "SELECT EXISTS (SELECT 1 FROM uploaders WHERE app_id = $1) OR EXISTS (SELECT 1 FROM files WHERE app_id = $1)", id)
 }
 
-// PurposeUsed implements settings.Store.
-func (s Settings) PurposeUsed(ctx context.Context, app, purpose string) (bool, error) {
-	return value[bool](ctx, s.Store, "SELECT EXISTS (SELECT 1 FROM files WHERE app_id = $1 AND purpose = $2 AND status <> 'deleted')", app, purpose)
+// PurposesUsed implements settings.Store. It steps through the index of files by
+// purpose, of which there are few, rather than reading every file.
+func (s Settings) PurposesUsed(ctx context.Context, app string) ([]string, error) {
+	return rows(ctx, s.Store, func(r *sql.Rows) (string, error) {
+		var name string
+		err := r.Scan(&name)
+		return name, err
+	}, `WITH RECURSIVE p AS (
+			(SELECT purpose FROM files WHERE app_id = $1 ORDER BY purpose LIMIT 1)
+			UNION ALL SELECT (SELECT f.purpose FROM files f WHERE f.app_id = $1 AND f.purpose > p.purpose ORDER BY f.purpose LIMIT 1) FROM p WHERE p.purpose IS NOT NULL)
+		SELECT purpose FROM p WHERE purpose IS NOT NULL AND EXISTS (SELECT 1 FROM files f WHERE f.app_id = $1 AND f.purpose = p.purpose AND f.status <> 'deleted') ORDER BY purpose`, app)
 }
 
 const keyColumns = "id, app_id, name, digest, hint, created_at, created_by"

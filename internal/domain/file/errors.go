@@ -31,7 +31,8 @@ var (
 	ErrNoWebhook  = sentinel("CRATE_NO_WEBHOOK", "The app has no webhook.")
 	// ErrAppExists refuses to add an app that crate serves already, ErrAppInUse
 	// to delete one of whose uploaders something is kept, and ErrPurposeInUse to
-	// remove a purpose that has files.
+	// remove a purpose that has files, or to open one whose files were for the
+	// backend alone.
 	ErrAppExists    = sentinel("CRATE_APP_EXISTS", "crate serves the app already.")
 	ErrAppInUse     = sentinel("CRATE_APP_IN_USE", "The app has uploaded files. Turn it off instead.")
 	ErrPurposeInUse = sentinel("CRATE_PURPOSE_IN_USE", "The purpose has files, so it can be neither removed nor renamed. Close it instead: it takes no more files then.")

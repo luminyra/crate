@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -115,6 +116,9 @@ func (f *fake) GetUsage(_ context.Context, r *cratev1.GetUsageRequest) (*cratev1
 }
 
 func (f *fake) GetDownloadURLs(_ context.Context, r *cratev1.GetDownloadURLsRequest) (*cratev1.GetDownloadURLsResponse, error) {
+	if slices.Contains(r.GetKeys(), "u/away") {
+		return &cratev1.GetDownloadURLsResponse{UnavailableKeys: []string{"u/away"}}, nil
+	}
 	resp := &cratev1.GetDownloadURLsResponse{}
 	for _, k := range r.GetKeys() {
 		if k != "u/none" {
@@ -328,6 +332,9 @@ func TestClient(t *testing.T) {
 		t.Error(d, err)
 	}
 	if _, err := client.DownloadURL(ctx, "u/none"); !errors.Is(err, crate.ErrNoFile) {
+		t.Error(err)
+	}
+	if _, err := client.DownloadURL(ctx, "u/away"); !errors.Is(err, crate.ErrUnavailable) {
 		t.Error(err)
 	}
 	if err := client.Delete(ctx, "u/K"); err != nil {

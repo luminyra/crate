@@ -2,6 +2,8 @@
 
 -- The apps of ward that crate serves. What ward calls an app is asked of ward,
 -- not kept here. settings is a JSON object of the app's purposes and limits.
+-- private lists the purposes whose files are for the backend alone, apart from
+-- settings, so that it is known also when those cannot be read.
 -- ward_key is one of the app's secret keys at ward, sealed with the key of
 -- crate's [secrets] and bound to the app, and ward_key_hint its end. revision is
 -- that of settings_revision when the row was changed last, here and below.
@@ -9,6 +11,7 @@ CREATE TABLE apps (
 	app_id        TEXT        PRIMARY KEY,
 	enabled       BOOLEAN     NOT NULL,
 	settings      JSONB       NOT NULL,
+	private       JSONB       NOT NULL,
 	ward_key      TEXT        NOT NULL DEFAULT '',
 	ward_key_hint TEXT        NOT NULL DEFAULT '',
 	revision      BIGINT      NOT NULL,
@@ -86,6 +89,8 @@ CREATE TABLE files (
 	PRIMARY KEY (app_id, key)
 );
 
+-- Which buckets have files, for the start to compare with the configuration.
+CREATE INDEX files_bucket ON files (bucket);
 CREATE INDEX files_due ON files (due_at) WHERE due_at IS NOT NULL;
 -- The files of an uploader who is deleted, pending ones included.
 CREATE INDEX files_uploader ON files (app_id, uploader) WHERE status <> 'deleted';

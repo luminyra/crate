@@ -10,7 +10,7 @@ require (
 	github.com/luminyra/codec v0.7.1-0.20261225164310-46bae9676e8c
 	github.com/luminyra/conf v0.6.1-0.20261225192356-e501b8898a3c
 	github.com/luminyra/conf/consul v0.6.0
-	github.com/luminyra/crate/api v0.1.1-0.20261225205940-e411556f33c5
+	github.com/luminyra/crate/api v0.1.1-0.20261225221444-d2af5ab6c2d0
 	github.com/luminyra/crate/event v0.1.1-0.20261225175425-25645fd65ab8
 	github.com/luminyra/crate/sdk v0.1.1-0.20261225145902-f0f2aa0c7112
 	github.com/luminyra/disc v0.6.0
@@ -41,7 +41,7 @@ require (
 	github.com/luminyra/veto v0.4.0
 	github.com/luminyra/wake v0.3.0
 	github.com/luminyra/ward/event v0.4.1-0.20261225145814-eff957b56131
-	github.com/luminyra/ward/sdk v0.10.1-0.20261225202505-9669f5efe86a
+	github.com/luminyra/ward/sdk v0.10.1-0.20261225223336-6e6b871398bf
 	github.com/luminyra/writ v0.5.0
 	github.com/luminyra/writ/otelwrit v0.3.0
 	github.com/luminyra/writ/writsql v0.7.0

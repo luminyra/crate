@@ -145,7 +145,7 @@ func (s *Settings) app(ctx context.Context, stored settings.App, before *app) *a
 		a.known, a.Rules = true, before.Rules
 		log.ErrorContext(ctx, "the settings of an app cannot be used; those from before stay in use", slog.Any("error", a.Problem))
 	}
-	a.use = files.App{Purposes: map[string]file.Purpose{}, Limits: a.Limits}
+	a.use = files.App{Revision: a.Revision, Purposes: map[string]file.Purpose{}, Limits: a.Limits}
 	for _, p := range a.Purposes {
 		p.Bucket = cmp.Or(p.Bucket, s.Bucket)
 		a.use.Purposes[p.Name] = p

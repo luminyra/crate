@@ -97,7 +97,7 @@ await api("POST", `/v1/files/${file.key}:complete`, {});
 
 ## Downloading
 
-`GetDownloadURLs` takes up to 100 keys and returns, for each file that is there and that the caller may read, its address and when it expires. Keys of other files are left out, without saying why.
+`GetDownloadURLs` takes up to 100 keys and returns, for each file that is there and that the caller may read, its address and when it expires. Keys of other files are left out, without saying why. A file whose [bucket](#the-bucket) is out of reach is in `unavailableKeys`, and holds back no other.
 
 - An address works for at least `download.lifetime`, an hour. A file keeps the same address for `download.window`, another hour, so that browsers and CDNs can cache it.
 - The storage answers with the content type that crate recorded. Browsers show images, sounds and videos, and save everything else, under the file's `name` if it has one.
@@ -114,7 +114,7 @@ await api("POST", `/v1/files/${file.key}:complete`, {});
 
 The uploader can always read their own files, whatever the rule, and the backend can read every file of its app. Nobody can read a file of another app. An address that was given out works until it expires, also for someone who has lost access meanwhile; shorten `download.lifetime` and `download.window` if that matters.
 
-A change of `downloads` applies to every file of the purpose, also those uploaded before. Files of a purpose that the app no longer has are treated as `"backend"`.
+A change of `downloads` applies to every file of the purpose, also those uploaded before. From `"app"` to `"backend"` it can always change. From `"backend"` to `"app"` it cannot while the purpose has files: whoever holds the key of a private document could read it at once. Make another purpose for files that the app may read. Files of a purpose that the app no longer has are treated as `"backend"`.
 
 ## Purposes
 
@@ -132,7 +132,7 @@ An app takes files for its purposes, up to 50, which operators set with [`Update
 | `bucket` | Optional: one of [the buckets](#the-bucket) in place of the default one. |
 | `closed` | Takes no more files. |
 
-**A change never takes away a file that is there.** `types`, `uploaders`, `bucket` and `retentionSeconds` are for the files to come: those of before can be downloaded as before, stay in the bucket that they were uploaded to, and expire when they were to. An upload that was allowed is completed as it began. `downloads`, `keepDeleted` and `variants` hold for old files too. A purpose that has files can be neither removed nor renamed, which would hide them from the app: `CRATE_PURPOSE_IN_USE`. Close it instead.
+**A change never takes away a file that is there.** `types`, `uploaders`, `bucket` and `retentionSeconds` are for the files to come: those of before can be downloaded as before, stay in the bucket that they were uploaded to, and expire when they were to. An upload that was allowed is completed as it began. `downloads`, `keepDeleted` and `variants` hold for old files too. A purpose that has files can be neither removed nor renamed, which would hide them from the app, nor [opened to the app](#who-may-download): `CRATE_PURPOSE_IN_USE`, with their names. Close it instead. This holds too when the settings could not be read and are saved anew.
 
 crate refuses types whose files can run script in a browser, or that hold parts of any type: SVG and all other XML, HTML, JavaScript, `multipart/*` and `message/*`. crate does not look into files, so a file may not be what its type says. The storage serves it under the type that was announced, so a browser does not run it either way.
 
@@ -228,7 +228,7 @@ Which apps of ward crate serves, and how, is in the database. Operators change i
 
 - **Who may change it.** An operator with one of `console.settings_roles`. Every operator may read it, without secrets. Give the role with care: who has it can make a key for an app's backend, and read and delete any file of the app with it, unrecorded.
 - **Two at a time.** What was read has a `revision`, which a save gives back. When somebody saved meanwhile, it fails with `CRATE_SETTINGS_CHANGED`: read it again. A revision never comes back, not even when something was deleted and set up anew.
-- **Turned off,** an app's backends and users are refused with `CRATE_UNKNOWN_APP`, and its webhook gets nothing, not even later. Its files stay, are cleaned up, and go with those who uploaded them. Only an app that nobody ever uploaded to can be deleted.
+- **Turned off,** an app's backends and users are refused with `CRATE_UNKNOWN_APP`, and its webhook gets nothing, not even later. Its files stay, are cleaned up, and go with those who uploaded them. An address of a file that was given out before works until it expires, as [when someone loses access](#who-may-download). Only an app that nobody ever uploaded to can be deleted.
 - **What cannot be used,** as after a change of the database by hand, holds back nothing else. An app or a webhook goes on as it was, and the answers say so in `problem`. A crate that starts with it has nothing from before: it refuses the app with `CRATE_APP_UNUSABLE` (503), deletes no files of its deleted users until it knows which stay, and keeps the events of a webhook until it can send them. Saving again repairs it.
 - **Internal networks are out of reach.** crate posts webhooks only to public addresses, and checks the address that a name resolves to when it connects. For an app on a network of your own, list that network in the configuration file, which operators cannot change: `webhooks.allow_networks = ["10.1.2.0/24"]`.
 - **The storage stays in the file.** Its address and credentials are not for operators: with others, no file could be read, and the credentials may open more than crate's buckets. The file lists the buckets, and operators choose among them.
@@ -293,7 +293,7 @@ quay checks ward's token and passes the caller on in `Identity-*` headers that i
 
 - **Keep it private.** crate's addresses are what lets someone read a file. The file with the key `K` of the app `A` is the object `A/K`.
 - **The access key** needs to get, put and delete objects of this bucket alone, and to create, list the parts of and abort multipart uploads. On Amazon S3 these are `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListMultipartUploadParts` and `s3:AbortMultipartUpload`, and `s3:ListBucket`, without which a missing object is reported as a refusal.
-- **More than one.** `storage.buckets` lists more buckets of the same service and access key, which a [purpose](#purposes) may use in place of `storage.bucket`, such as one with cheaper storage. Each needs what is said here. crate remembers the bucket of each file. Take none off the list that still has files: they would be out of reach, with `CRATE_STORAGE_UNAVAILABLE`, until it is back. The same goes for another name in `storage.bucket`.
+- **More than one.** `storage.buckets` lists more buckets of the same service and access key, which a [purpose](#purposes) may use in place of `storage.bucket`, such as one with cheaper storage. Each needs what is said here. crate remembers the bucket of each file. Take none off the list that still has files, those that wait to be removed among them: crate does not start then, and says which bucket and how many files. Replicas that run meanwhile keep working for every other file. The same goes for another name in `storage.bucket`.
 - **CORS**, for browsers. List every origin of your web apps:
 
   ```json

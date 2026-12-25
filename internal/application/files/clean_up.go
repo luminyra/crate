@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -19,10 +20,15 @@ const (
 	giveUp = 5
 )
 
+// errAstray marks a file in a bucket that the configuration does not list.
+var errAstray = errors.New("the bucket of the file is not in the configuration")
+
 // CleanUp deletes the uploads that were not completed in time and the files
 // whose retention ended, and removes deleted files from the storage, batch by
 // batch until nothing is due, ctx ends or giveUp files in a row fail. It
-// returns the failures.
+// returns the failures. A file whose bucket is not in the configuration says
+// nothing of the storage, and does not count towards giveUp: it would keep the
+// others from being removed for as long as its bucket is missing.
 //
 // A file is first deleted in the database, guarded by its version, and removed
 // from the storage only after that commits, so a CompleteUpload at the same
@@ -31,14 +37,26 @@ const (
 // is kept until then and the file removed once more.
 func (s *Service) CleanUp(ctx context.Context, batch int) error {
 	var failed []error
-	row := 0
+	row, astray := 0, 0
+	defer func() {
+		if astray > 0 {
+			s.Logger.ErrorContext(ctx, "files are not removed: the configuration does not list their buckets", slog.Int("files", astray))
+		}
+	}()
 	for {
 		ids, err := s.Store.Due(ctx, s.now(), batch, hold)
 		if err != nil {
 			return errors.Join(append(failed, err)...)
 		}
 		for _, id := range ids {
-			if err := s.clean(ctx, id); err != nil {
+			err := s.clean(ctx, id)
+			if errors.Is(err, errAstray) {
+				if astray++; astray == 1 {
+					failed = append(failed, err) // the others are only counted.
+				}
+				continue
+			}
+			if err != nil {
 				failed = append(failed, err)
 				if row++; row == giveUp || ctx.Err() != nil {
 					return errors.Join(failed...)
@@ -90,6 +108,9 @@ func (s *Service) clean(ctx context.Context, id file.ID) error {
 // clear removes what the storage has of a file. An upload that was never
 // completed is aborted first, after which it cannot be assembled any more.
 func (s *Service) clear(ctx context.Context, st file.State) error {
+	if !s.Storage.Has(st.Bucket) {
+		return fmt.Errorf("%w: %w: %s", file.ErrUnavailable, errAstray, st.Bucket)
+	}
 	if st.UploadID != "" && st.CompletedAt.IsZero() {
 		if err := s.Storage.Abort(ctx, st); err != nil {
 			return err
