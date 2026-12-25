@@ -602,8 +602,14 @@ func TestImport(t *testing.T) {
 		if err := os.WriteFile(old, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		// A collector that is away holds no command back.
+		o := d.options()
+		o.Lookup = func(name string) (string, bool) {
+			value, ok := map[string]string{"CRATE_TELEMETRY_OTLP_ENDPOINT": "127.0.0.1:1", "CRATE_TELEMETRY_OTLP_INSECURE": "true"}[name]
+			return value, ok
+		}
 		var out strings.Builder
-		err := crate.Import(context.Background(), append([]string{old, "-config", d.config}, args...), d.options(), &out)
+		err := crate.Import(context.Background(), append([]string{old, "-config", d.config}, args...), o, &out)
 		return out.String(), err
 	}
 	const key = "crate_sk_ABCDEFGHIJKLMNOPQRSTUVWXYZ"

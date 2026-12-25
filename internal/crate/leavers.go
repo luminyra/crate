@@ -40,6 +40,9 @@ func DeleteUsers(ctx context.Context, args []string, o Options, stdout io.Writer
 	if err != nil {
 		return err
 	}
+	// A command is over before a collector would see it, and must not fail
+	// because there is none.
+	watched.Get().Telemetry = telemetry.Config{}
 	cfg := *watched.Get()
 	// The report is for the operator; the log keeps to what goes wrong.
 	cfg.Log.Level = slog.LevelWarn

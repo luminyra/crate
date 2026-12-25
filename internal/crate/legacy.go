@@ -315,6 +315,9 @@ func Import(ctx context.Context, args []string, o Options, stdout io.Writer) (er
 		}
 		return fmt.Errorf("crate import: the new configuration, without [[apps]], ward.secret_keys and webhooks.allow_private_networks and with [secrets]: %w", err)
 	}
+	// A command is over before a collector would see it, and must not fail
+	// because there is none.
+	watched.Get().Telemetry = telemetry.Config{}
 	cfg := *watched.Get()
 	cfg.Log.Level = slog.LevelWarn
 	logger := sl.New(out, cfg.Log, telemetry.LogMiddleware())
