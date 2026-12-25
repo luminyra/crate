@@ -17,6 +17,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `data.userId` in every event, under the name that all services' events share: whose file it is. It is absent for a file of the app itself.
 - The README says what is left to the app when something else refers to a file, such as a post, with an example.
 
+### Fixed
+
+- After a restart of PostgreSQL the first requests no longer fail with an internal error: crate does not use a pooled connection that the server has closed, with the driver of `cask/postgres`, and begins a transaction again when its connection is lost meanwhile.
+
 ## [0.1.0] - 2026-12-24
 
 Released as `v0.1.0`.
