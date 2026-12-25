@@ -1,0 +1,25 @@
+#!/bin/sh
+# Sourced by the nginx image before it renders its templates: writes
+# config.json, and has the Content-Security-Policy admit ward, crate and where
+# files are served from.
+set -eu
+: "${WARD_ISSUER:?name the issuer of ward, such as https://auth.example.com}"
+: "${CRATE_CONSOLE_APP:?name the console app in ward, which is console.app of crate}"
+: "${CRATE_SERVER:?name where the HTTP API of crate is, such as https://crate-admin.example.com, or / for the same origin}"
+
+# origin prints the origin of an absolute URL, and nothing for a path.
+origin() { printf '%s' "$1" | sed -nE 's#^(https?://[^/]+).*#\1#p'; }
+
+printf '{"issuer":"%s","client_id":"%s","server":"%s","look_domain":"%s"}\n' "$WARD_ISSUER" "$CRATE_CONSOLE_APP" "$CRATE_SERVER" "${LOOK_DOMAIN:-}" > /usr/share/nginx/html/config.json
+WARD_ORIGIN="$(origin "$WARD_ISSUER")"
+CRATE_CONNECT="$WARD_ORIGIN $(origin "$CRATE_SERVER")"
+
+# Images come from the storage and imgproxy. What could end the policy, or
+# loosen it, is refused.
+CRATE_IMAGES=
+for at in ${CRATE_FILES:-}; do
+    printf '%s' "$at" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$' || { echo "CRATE_FILES takes origins, such as https://files.example.com, not $at" >&2; exit 1; }
+    CRATE_IMAGES="$CRATE_IMAGES $(origin "$at")"
+done
+export WARD_ORIGIN CRATE_CONNECT CRATE_IMAGES
+set +eu
