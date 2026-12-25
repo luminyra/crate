@@ -76,7 +76,10 @@ type File struct {
 	// Uploader is the ID of the user or machine that the file belongs to, or
 	// "backend" for a file of the app itself. It is the first part of Key.
 	Uploader string `json:"uploader"`
-	Purpose  string `json:"purpose"`
+	// UserID is the Uploader, under the name that every service's events
+	// share, unless the file is the app's own.
+	UserID  string `json:"userId,omitempty"`
+	Purpose string `json:"purpose"`
 	// Name is the file's name, when its uploader gave one.
 	Name        string `json:"name,omitempty"`
 	ContentType string `json:"contentType"`
