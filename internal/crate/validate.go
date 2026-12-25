@@ -302,6 +302,11 @@ func (w Ward) validate() error {
 	for app, secrets := range w.Webhook.AppSecrets {
 		webhookSecrets(&p, "webhook.app_secrets."+app, secrets)
 	}
+	for app, key := range w.SecretKeys {
+		if !strings.HasPrefix(key, "sk_") {
+			p.Addf("secret_keys."+app, "must be a secret key that ward issued, starting with sk_")
+		}
+	}
 	return p.Err()
 }
 

@@ -3,12 +3,17 @@
 //	crate -config crate.toml        serve
 //	crate check -config crate.toml  validate the configuration and exit
 //	crate key                       print a new key for an app's backend
+//	crate user delete APP [ID...] [-yes] [-config crate.toml]
+//	                              find the users whom ward deleted without crate
+//	                              hearing of it, and with -yes delete what crate
+//	                              keeps of them
 //	crate version                   print the version
 package main
 
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -38,6 +43,11 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 	case "key":
 		_, err := fmt.Fprintln(stdout, rpc.KeyPrefix+rand.Text())
 		return err
+	case "user":
+		if len(args) < 2 || args[1] != "delete" {
+			return srv.UsageError(errors.New("usage: crate user delete APP [ID...] [-yes] [-config crate.toml]"))
+		}
+		return crate.DeleteUsers(ctx, args[2:], crate.Options{Version: srv.Version(), Lookup: lookup}, stdout)
 	case "version":
 		_, err := fmt.Fprintln(stdout, srv.Version())
 		return err

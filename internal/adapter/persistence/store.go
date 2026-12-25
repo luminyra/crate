@@ -209,6 +209,28 @@ func (s *Store) Close(ctx context.Context, app, uploader string, now time.Time) 
 	return err
 }
 
+// Uploaders returns the IDs of the users and machines of app that uploaded,
+// without those whom Close closed and who have no file left of purposes.
+func (s *Store) Uploaders(ctx context.Context, app string, purposes []string) ([]string, error) {
+	return s.db.List[string](ctx, `SELECT uploader FROM uploaders WHERE app_id = @app AND NOT closed AND uploader <> @backend
+		UNION SELECT uploader FROM files WHERE app_id = @app AND uploader <> @backend AND purpose IN (@purposes) AND status <> 'deleted'
+		ORDER BY uploader`, cask.Args{"app": app, "backend": file.Backend, "purposes": append([]string{""}, purposes...)})
+}
+
+// Kept returns how many files of purposes an uploader has, and whether
+// Uploaders would name them.
+func (s *Store) Kept(ctx context.Context, app, uploader string, purposes []string) (files int, known bool, err error) {
+	type kept struct {
+		Files int  `db:"files"`
+		Open  bool `db:"open"`
+	}
+	k, err := s.db.Get[kept](ctx, `SELECT
+		(SELECT count(*) FROM files WHERE app_id = @app AND uploader = @uploader AND purpose IN (@purposes) AND status <> 'deleted') AS files,
+		EXISTS (SELECT 1 FROM uploaders WHERE app_id = @app AND uploader = @uploader AND NOT closed) AS open`,
+		cask.Args{"app": app, "uploader": uploader, "purposes": append([]string{""}, purposes...)})
+	return k.Files, k.Open || k.Files > 0, err
+}
+
 // Usage adds up the counters.
 func (s *Store) Usage(ctx context.Context, app, uploader string) (file.Usage, error) {
 	type usagePO struct {

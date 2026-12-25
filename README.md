@@ -213,12 +213,22 @@ The key of a file whose `downloads` is `"app"` is all that a user of that app ne
 
 ## Behind quay, with ward
 
-**In ward**, crate needs no client and no secret key. It reads ward's public keys, from `<auth.issuer>/.well-known/jwks.json` or `auth.jwks_url`; with `[discovery]`, `disc:///ward-http/.well-known/jwks.json` finds ward in Consul. List the ID of each ward app in `[[apps]]`. Then let crate hear of deleted users and machines, in one of two ways:
+**In ward**, crate needs no client, and a secret key only for `crate user delete`. It reads ward's public keys, from `<auth.issuer>/.well-known/jwks.json` or `auth.jwks_url`; with `[discovery]`, `disc:///ward-http/.well-known/jwks.json` finds ward in Consul. List the ID of each ward app in `[[apps]]`. Then let crate hear of deleted users and machines, in one of two ways:
 
 - **NATS.** ward publishes to the `WARD_EVENTS` stream when its `nats.url` is set. Point it at crate's NATS and set `ward.events.enabled = true`. crate's replicas share two durable consumers of `ward.events.*.user.deleted` and `ward.events.*.machine.deleted`. An event whose handling fails is delivered again until it succeeds.
 - **Webhook.** Add a webhook to the app in ward for `user.deleted` and `machine.deleted`, at `http://<crate>:9100/hooks/ward` on the internal listener, and list its secret in `ward.webhook.secrets`, or in `ward.webhook.app_secrets` for one app. A change of these secrets takes effect without a restart.
 
 Without either, crate says so in the log at start, and the files of deleted users stay.
+
+**Deletions that crate missed**, as in an outage longer than ward keeps its events or because crate is newer than the deletion, `crate user delete` finds, also while crate runs:
+
+```sh
+crate user delete APP -config crate.toml                # says who would go, and what of them
+crate user delete APP -yes -config crate.toml           # looks again, and deletes it for good
+crate user delete APP ID... [-yes] -config crate.toml   # only these; the flags come after the IDs
+```
+
+It asks ward about every user and machine that crate has something of, with the app's key in `ward.secret_keys`, and does what the event would have done. It asks ward's HTTP side beside `auth.jwks_url`, when that ends with `/.well-known/jwks.json`, else at `auth.issuer`. bell, till, coffer and mast share [the rules](https://github.com/luminyra/ward/tree/main/sdk#users-deleted-unheard): whoever ward gives no clear answer about is left alone, an ID that ward does not make is skipped, and **do not use `-yes` after ward was restored from a backup** before you compared the lines. It ends with 0 when all was listed or deleted, 1 when somebody was left unsettled, and 2 for a mistake in the arguments or the configuration.
 
 **In quay**, route `FileService` and nothing else. [deploy/quay.toml](deploy/quay.toml) has the whole fragment; these are the routes:
 
@@ -337,7 +347,7 @@ Every setting is in [deploy/crate.toml](deploy/crate.toml), and those outside `[
 |---|---|
 | `apps` | Each app: its `id`, `name`, backend `keys`, `purposes`, `limits` (`daily_uploads`, `daily_bytes`, for each user and machine) and `webhook` (`enabled`, `url`, `secrets`, `events`) |
 | `auth` | ward's `issuer`, `jwks_url`, `jwks`, `leeway`, and quay's `gateway_secrets` |
-| `ward` | How crate hears of deleted users and machines: `events` or `webhook` |
+| `ward` | How crate hears of deleted users and machines: `events` or `webhook`; and `secret_keys`, the apps' `sk_` keys at ward by app ID, for `crate user delete` |
 | `storage` | The bucket: `endpoint`, `public_endpoint`, `region`, `bucket`, `access_key_id`, `secret_access_key`, `path_style`, and the `timeout` of crate's own requests |
 | `upload` | `ttl` (`15m`) of an address, `single_up_to` (64 MiB), `part_size` (16 MiB) and `complete_within` (`24h`) |
 | `download` | `lifetime` (`1h`) and `window` (`1h`) |

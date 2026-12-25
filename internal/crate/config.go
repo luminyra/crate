@@ -169,6 +169,10 @@ type Ward struct {
 	Events WardEvents `toml:"events" env:"EVENTS" reload:"restart"`
 	// Webhook receives ward's webhooks on the internal listener.
 	Webhook WardWebhook `toml:"webhook" env:"WEBHOOK"`
+	// SecretKeys are the apps' sk_ secret keys at ward, by app ID, with which
+	// "crate user delete" asks who was deleted. The crate that serves does not
+	// use them.
+	SecretKeys map[string]string `toml:"secret_keys" secret:"true"`
 }
 
 // WardEvents reads user.deleted and machine.deleted from the stream that ward
