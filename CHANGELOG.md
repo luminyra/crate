@@ -15,6 +15,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Events.AppID` of the SDK: a receiver that serves one app names it, and events of any other are logged and dropped.
 - `data.userId` in every event, under the name that all services' events share: whose file it is. It is absent for a file of the app itself.
+- The README says what is left to the app when something else refers to a file, such as a post, with an example.
 
 ## [0.1.0] - 2026-12-24
 
