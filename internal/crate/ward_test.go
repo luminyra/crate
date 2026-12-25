@@ -120,12 +120,12 @@ func TestWardEvents(t *testing.T) {
 		typ event.Type
 		id  string
 	}{{event.UserUpdated, "u0"}, {event.UserDeleted, "u1"}} {
-		if _, err := js.Publish(t.Context(), event.Subject("", x.typ), body(t, x.typ, x.id)); err != nil {
+		if _, err := js.Publish(t.Context(), event.Subject("", "shop", x.typ), body(t, x.typ, x.id)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	e.next(t, "shop/u1")
-	if _, err := js.Publish(t.Context(), event.Subject("", event.MachineDeleted), body(t, event.MachineDeleted, "machine_1")); err != nil {
+	if _, err := js.Publish(t.Context(), event.Subject("", "shop", event.MachineDeleted), body(t, event.MachineDeleted, "machine_1")); err != nil {
 		t.Fatal(err)
 	}
 	e.next(t, "shop/machine_1")

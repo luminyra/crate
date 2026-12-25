@@ -413,7 +413,7 @@ func (e *env) wardDeletes(typ wardevent.Type, app, id string) {
 	if _, err := e.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{Name: "WARD_EVENTS", Subjects: []string{"ward.events.>"}}); err != nil {
 		e.t.Fatal(err)
 	}
-	if _, err := e.js.Publish(ctx, wardevent.Subject("", typ), deletion(e.t, typ, app, id)); err != nil {
+	if _, err := e.js.Publish(ctx, wardevent.Subject("", app, typ), deletion(e.t, typ, app, id)); err != nil {
 		e.t.Fatal(err)
 	}
 }
