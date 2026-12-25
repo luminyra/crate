@@ -17,6 +17,10 @@ import (
 // one already handled. A nil function drops its events, and so are types
 // crate adds later.
 type Events struct {
+	// AppID is the app that the receiver serves. An event of any other fails
+	// with event.ErrMalformed, so that it is logged and dropped. Empty takes
+	// the events of every app.
+	AppID string
 	// FileCompleted is told of a file that was uploaded.
 	FileCompleted func(ctx context.Context, m event.Message[event.FileCompletedData]) error
 	// FileDeleted is told of a completed file that is gone, and why.
@@ -28,6 +32,9 @@ type Events struct {
 func (e Events) Handle(ctx context.Context, id string, body []byte) error {
 	t, err := event.TypeOf(body)
 	if err != nil {
+		return fmt.Errorf("crate: %w", err)
+	}
+	if err := envelope.ForApp(body, e.AppID); err != nil {
 		return fmt.Errorf("crate: %w", err)
 	}
 	switch t {

@@ -9,6 +9,7 @@ import (
 	"github.com/luminyra/crate/event"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/dove"
+	"github.com/luminyra/dove/envelope"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/writ"
 )
@@ -40,7 +41,7 @@ func TestEvents(t *testing.T) {
 		t.Errorf("%+v", m)
 	}
 	c, err := event.Decode[event.FileCompletedData]("e1", msgs[0].Payload)
-	if err != nil || c.Data.AppID != "shop" || c.Data.Name != "a.png" || c.Data.SHA256 != "x" || !c.Data.ExpireTime.Equal(st.ExpiresAt) {
+	if err != nil || c.Data.AppID != "shop" || c.Data.UserID != "u1" || c.Data.Name != "a.png" || c.Data.SHA256 != "x" || !c.Data.ExpireTime.Equal(st.ExpiresAt) {
 		t.Errorf("%+v, %v", c, err)
 	}
 	if err := e.queue(t.Context(), []writ.Event{completed, removed, &writ.EventMeta{}}); err != nil || len(q.got) != 1 {
@@ -52,6 +53,15 @@ func TestEvents(t *testing.T) {
 	d, err := event.Decode[event.FileDeletedData]("e2", q.got[0].Payload)
 	if err != nil || d.Data.Reason != event.ByBackend || !d.Data.DeleteTime.Equal(st.DeletedAt) {
 		t.Errorf("%+v, %v", d, err)
+	}
+	// A file of the app itself is no user's.
+	st.Uploader = file.Backend
+	msgs, err = e.Messages(t.Context(), &file.Completed{At: at, ID: "e3", File: st})
+	if err != nil || len(msgs) != 1 {
+		t.Fatal(msgs, err)
+	}
+	if h, err := envelope.HeadOf(msgs[0].Payload); err != nil || h.AppID != "shop" || h.UserID != "" {
+		t.Errorf("%+v, %v", h, err)
 	}
 	if msgs, err := e.Messages(t.Context(), &writ.EventMeta{}); err != nil || msgs != nil {
 		t.Error(msgs, err)
