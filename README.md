@@ -174,6 +174,12 @@ A file is always deleted in the database first, and removed from the storage aft
 
 Files of a purpose that is no longer configured are kept when their uploader is deleted, with a warning in the log, since crate cannot know any more whether to keep them. Leave a purpose in the configuration with `uploaders = ["backend"]` to stop taking files for it.
 
+### Files that something else refers to
+
+crate knows who uploaded a file and what for, but not where its key went: into a post, a chat message or a profile. Before your backend stores a key that a client sent, it should ask crate for the file (`File` in the SDK) and check three things: it is `FILE_STATUS_READY`, its `uploader` is who sent the key, and its `purpose` is the right one. And it should delete a file once nothing refers to it any more; crate deletes files by itself only for the reasons above.
+
+[An example](https://github.com/luminyra/quay/blob/main/examples/chain/cmd/app/posts.go) does so for posts at [murmur](https://github.com/luminyra/murmur): a file may be in several posts, posts change, and events come twice or late. [How it works](https://github.com/luminyra/quay/tree/main/examples/chain#files-in-posts). To rely on this, give users no route to delete a file, or a post may lose one.
+
 ## Events
 
 | Type | When | Data |
