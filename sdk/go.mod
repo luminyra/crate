@@ -4,10 +4,10 @@ go 1.27
 
 require (
 	github.com/luminyra/crate/api v0.1.0
-	github.com/luminyra/crate/event v0.1.0
+	github.com/luminyra/crate/event v0.1.1-0.20261225133348-1c2a5218bc95
 	github.com/luminyra/disc v0.6.0
 	github.com/luminyra/dove v0.6.0
-	github.com/luminyra/dove/envelope v0.1.0
+	github.com/luminyra/dove/envelope v0.1.1-0.20261225132251-f96718b93dd9
 	github.com/luminyra/hail v0.10.0
 	github.com/luminyra/resil v0.8.0
 	github.com/luminyra/trans/rpc v0.8.1
