@@ -284,7 +284,9 @@ type Operator struct {
 	// Their username or email address, when the token carries one.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Whether they may open and delete files.
-	Admin         bool `protobuf:"varint,3,opt,name=admin,proto3" json:"admin,omitempty"`
+	Admin bool `protobuf:"varint,3,opt,name=admin,proto3" json:"admin,omitempty"`
+	// Whether they may change the settings of apps, and make and revoke keys.
+	Settings      bool `protobuf:"varint,4,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -340,6 +342,13 @@ func (x *Operator) GetAdmin() bool {
 	return false
 }
 
+func (x *Operator) GetSettings() bool {
+	if x != nil {
+		return x.Settings
+	}
+	return false
+}
+
 type ListAppsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -378,10 +387,16 @@ func (*ListAppsRequest) Descriptor() ([]byte, []int) {
 
 type ListAppsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// In the order of the configuration.
-	Apps          []*App `protobuf:"bytes,1,rep,name=apps,proto3" json:"apps,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// By ID.
+	Apps []*App `protobuf:"bytes,1,rep,name=apps,proto3" json:"apps,omitempty"`
+	// The buckets that a purpose may use, which crate's configuration lists. The
+	// first is that of the purposes that name none.
+	Buckets []string `protobuf:"bytes,2,rep,name=buckets,proto3" json:"buckets,omitempty"`
+	// Whether crate's configuration has an imgproxy, without which purposes can
+	// have no variants.
+	VariantsAvailable bool `protobuf:"varint,3,opt,name=variants_available,json=variantsAvailable,proto3" json:"variants_available,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ListAppsResponse) Reset() {
@@ -421,18 +436,43 @@ func (x *ListAppsResponse) GetApps() []*App {
 	return nil
 }
 
-// App is one of the apps that crate serves, as it is configured.
+func (x *ListAppsResponse) GetBuckets() []string {
+	if x != nil {
+		return x.Buckets
+	}
+	return nil
+}
+
+func (x *ListAppsResponse) GetVariantsAvailable() bool {
+	if x != nil {
+		return x.VariantsAvailable
+	}
+	return false
+}
+
+// App is one of the apps that crate serves, with the settings that are in use.
 type App struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	AppId string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
-	// What the configuration calls it; its ID when that says nothing.
+	// What ward calls it; its ID while ward does not say.
 	Name     string     `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Purposes []*Purpose `protobuf:"bytes,3,rep,name=purposes,proto3" json:"purposes,omitempty"`
 	// What each user and machine may upload in a day, which starts at midnight
 	// UTC. Backends have no limits.
 	Limits *Limits `protobuf:"bytes,4,opt,name=limits,proto3" json:"limits,omitempty"`
 	// The host of the webhook that gets the app's events, when one is enabled.
-	WebhookHost   string `protobuf:"bytes,5,opt,name=webhook_host,json=webhookHost,proto3" json:"webhook_host,omitempty"`
+	WebhookHost string `protobuf:"bytes,5,opt,name=webhook_host,json=webhookHost,proto3" json:"webhook_host,omitempty"`
+	// The app's icon at ward, a PNG image 128 pixels wide, or empty.
+	IconUrl string `protobuf:"bytes,6,opt,name=icon_url,json=iconUrl,proto3" json:"icon_url,omitempty"`
+	// Whether its backends and users may call. What there is of an app that is
+	// turned off stays.
+	Enabled bool `protobuf:"varint,7,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Why its settings cannot be used as they are stored, empty when they can.
+	// Saving them again repairs them.
+	Problem string `protobuf:"bytes,8,opt,name=problem,proto3" json:"problem,omitempty"`
+	// With a problem, whether crate has none from before to go on with either,
+	// and does not serve the app.
+	Stopped       bool `protobuf:"varint,9,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -502,6 +542,1099 @@ func (x *App) GetWebhookHost() string {
 	return ""
 }
 
+func (x *App) GetIconUrl() string {
+	if x != nil {
+		return x.IconUrl
+	}
+	return ""
+}
+
+func (x *App) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *App) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+func (x *App) GetStopped() bool {
+	if x != nil {
+		return x.Stopped
+	}
+	return false
+}
+
+// AppSettings is how crate serves an app. With a problem, they are those that
+// are in use in place of the stored ones.
+type AppSettings struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	App   *App                   `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
+	// Grows with each change, and also when the app is deleted and added again.
+	// Give it to UpdateApp.
+	Revision int64 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	// The end of the app's secret key at ward, empty without one.
+	WardKeyHint string `protobuf:"bytes,3,opt,name=ward_key_hint,json=wardKeyHint,proto3" json:"ward_key_hint,omitempty"`
+	// Why that key cannot be used, empty when it can.
+	WardKeyProblem string                 `protobuf:"bytes,4,opt,name=ward_key_problem,json=wardKeyProblem,proto3" json:"ward_key_problem,omitempty"`
+	CreateTime     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	UpdateTime     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=update_time,json=updateTime,proto3" json:"update_time,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *AppSettings) Reset() {
+	*x = AppSettings{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AppSettings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AppSettings) ProtoMessage() {}
+
+func (x *AppSettings) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AppSettings.ProtoReflect.Descriptor instead.
+func (*AppSettings) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *AppSettings) GetApp() *App {
+	if x != nil {
+		return x.App
+	}
+	return nil
+}
+
+func (x *AppSettings) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *AppSettings) GetWardKeyHint() string {
+	if x != nil {
+		return x.WardKeyHint
+	}
+	return ""
+}
+
+func (x *AppSettings) GetWardKeyProblem() string {
+	if x != nil {
+		return x.WardKeyProblem
+	}
+	return ""
+}
+
+func (x *AppSettings) GetCreateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreateTime
+	}
+	return nil
+}
+
+func (x *AppSettings) GetUpdateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdateTime
+	}
+	return nil
+}
+
+type GetAppRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAppRequest) Reset() {
+	*x = GetAppRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAppRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAppRequest) ProtoMessage() {}
+
+func (x *GetAppRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAppRequest.ProtoReflect.Descriptor instead.
+func (*GetAppRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GetAppRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+type CreateAppRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The app's ID at ward, the aud of its access tokens. It is part of the path
+	// of the app's files in the storage.
+	AppId         string `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateAppRequest) Reset() {
+	*x = CreateAppRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateAppRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateAppRequest) ProtoMessage() {}
+
+func (x *CreateAppRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateAppRequest.ProtoReflect.Descriptor instead.
+func (*CreateAppRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *CreateAppRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+type UpdateAppRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	AppId string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	// The revision that was read. CRATE_SETTINGS_CHANGED when somebody changed
+	// the app since.
+	Revision int64 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	// An app that is turned off refuses its backends and users, and its webhook
+	// gets nothing. Its files stay, and go with those who uploaded them.
+	Enabled bool `protobuf:"varint,3,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// All of them, up to 50.
+	Purposes      []*Purpose `protobuf:"bytes,4,rep,name=purposes,proto3" json:"purposes,omitempty"`
+	Limits        *Limits    `protobuf:"bytes,5,opt,name=limits,proto3" json:"limits,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateAppRequest) Reset() {
+	*x = UpdateAppRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateAppRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateAppRequest) ProtoMessage() {}
+
+func (x *UpdateAppRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateAppRequest.ProtoReflect.Descriptor instead.
+func (*UpdateAppRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *UpdateAppRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *UpdateAppRequest) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *UpdateAppRequest) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *UpdateAppRequest) GetPurposes() []*Purpose {
+	if x != nil {
+		return x.Purposes
+	}
+	return nil
+}
+
+func (x *UpdateAppRequest) GetLimits() *Limits {
+	if x != nil {
+		return x.Limits
+	}
+	return nil
+}
+
+type SetWardKeyRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	AppId string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	// One of the app's secret keys at ward. An rk_ key, which only reads, is
+	// enough. Empty removes the one there is.
+	Key           string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetWardKeyRequest) Reset() {
+	*x = SetWardKeyRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetWardKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetWardKeyRequest) ProtoMessage() {}
+
+func (x *SetWardKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetWardKeyRequest.ProtoReflect.Descriptor instead.
+func (*SetWardKeyRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *SetWardKeyRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *SetWardKeyRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+type DeleteAppRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteAppRequest) Reset() {
+	*x = DeleteAppRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteAppRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteAppRequest) ProtoMessage() {}
+
+func (x *DeleteAppRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteAppRequest.ProtoReflect.Descriptor instead.
+func (*DeleteAppRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *DeleteAppRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+type DeleteAppResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteAppResponse) Reset() {
+	*x = DeleteAppResponse{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteAppResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteAppResponse) ProtoMessage() {}
+
+func (x *DeleteAppResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteAppResponse.ProtoReflect.Descriptor instead.
+func (*DeleteAppResponse) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{11}
+}
+
+type ListAppKeysRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListAppKeysRequest) Reset() {
+	*x = ListAppKeysRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListAppKeysRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListAppKeysRequest) ProtoMessage() {}
+
+func (x *ListAppKeysRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListAppKeysRequest.ProtoReflect.Descriptor instead.
+func (*ListAppKeysRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ListAppKeysRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+type ListAppKeysResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The oldest first.
+	Keys          []*AppKey `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListAppKeysResponse) Reset() {
+	*x = ListAppKeysResponse{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListAppKeysResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListAppKeysResponse) ProtoMessage() {}
+
+func (x *ListAppKeysResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListAppKeysResponse.ProtoReflect.Descriptor instead.
+func (*ListAppKeysResponse) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ListAppKeysResponse) GetKeys() []*AppKey {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+// AppKey is what crate knows of a key of an app's backends.
+type AppKey struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	KeyId string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The end of the key.
+	Hint       string                 `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
+	CreateTime *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// The ward user ID of who made it, or import.
+	CreatedBy     string `protobuf:"bytes,5,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AppKey) Reset() {
+	*x = AppKey{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AppKey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AppKey) ProtoMessage() {}
+
+func (x *AppKey) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AppKey.ProtoReflect.Descriptor instead.
+func (*AppKey) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *AppKey) GetKeyId() string {
+	if x != nil {
+		return x.KeyId
+	}
+	return ""
+}
+
+func (x *AppKey) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AppKey) GetHint() string {
+	if x != nil {
+		return x.Hint
+	}
+	return ""
+}
+
+func (x *AppKey) GetCreateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreateTime
+	}
+	return nil
+}
+
+func (x *AppKey) GetCreatedBy() string {
+	if x != nil {
+		return x.CreatedBy
+	}
+	return ""
+}
+
+type CreateAppKeyRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	AppId string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	// Such as what uses it.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateAppKeyRequest) Reset() {
+	*x = CreateAppKeyRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateAppKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateAppKeyRequest) ProtoMessage() {}
+
+func (x *CreateAppKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateAppKeyRequest.ProtoReflect.Descriptor instead.
+func (*CreateAppKeyRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *CreateAppKeyRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *CreateAppKeyRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type CreateAppKeyResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   *AppKey                `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The key itself.
+	Secret        string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateAppKeyResponse) Reset() {
+	*x = CreateAppKeyResponse{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateAppKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateAppKeyResponse) ProtoMessage() {}
+
+func (x *CreateAppKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateAppKeyResponse.ProtoReflect.Descriptor instead.
+func (*CreateAppKeyResponse) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *CreateAppKeyResponse) GetKey() *AppKey {
+	if x != nil {
+		return x.Key
+	}
+	return nil
+}
+
+func (x *CreateAppKeyResponse) GetSecret() string {
+	if x != nil {
+		return x.Secret
+	}
+	return ""
+}
+
+type RevokeAppKeyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	KeyId         string                 `protobuf:"bytes,2,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeAppKeyRequest) Reset() {
+	*x = RevokeAppKeyRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeAppKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeAppKeyRequest) ProtoMessage() {}
+
+func (x *RevokeAppKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeAppKeyRequest.ProtoReflect.Descriptor instead.
+func (*RevokeAppKeyRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *RevokeAppKeyRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *RevokeAppKeyRequest) GetKeyId() string {
+	if x != nil {
+		return x.KeyId
+	}
+	return ""
+}
+
+type RevokeAppKeyResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeAppKeyResponse) Reset() {
+	*x = RevokeAppKeyResponse{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeAppKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeAppKeyResponse) ProtoMessage() {}
+
+func (x *RevokeAppKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeAppKeyResponse.ProtoReflect.Descriptor instead.
+func (*RevokeAppKeyResponse) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{18}
+}
+
+type GetWebhookRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWebhookRequest) Reset() {
+	*x = GetWebhookRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWebhookRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWebhookRequest) ProtoMessage() {}
+
+func (x *GetWebhookRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWebhookRequest.ProtoReflect.Descriptor instead.
+func (*GetWebhookRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GetWebhookRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+// WebhookSettings is where the events of an app go. Its settings are events, the
+// types that it takes with commas between them, such as "file.deleted", or all without it; and its secrets url, secret, a whsec_ secret
+// that signs the requests, and previous_secret, which signs them too while the
+// receiver moves from it.
+type WebhookSettings struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Grows with each change, and also when the webhook is deleted and set up
+	// again. Give it to SaveWebhook.
+	Revision int64             `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	Settings map[string]string `protobuf:"bytes,3,rep,name=settings,proto3" json:"settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// The secrets that are set, by name, each with what may be shown of it: how
+	// it ends, and of a URL the host.
+	SecretHints map[string]string `protobuf:"bytes,4,rep,name=secret_hints,json=secretHints,proto3" json:"secret_hints,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Why the stored settings are not in use, empty when they are. Those from
+	// before are in use, or, without any, the events wait.
+	Problem       string                 `protobuf:"bytes,5,opt,name=problem,proto3" json:"problem,omitempty"`
+	UpdateTime    *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=update_time,json=updateTime,proto3" json:"update_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WebhookSettings) Reset() {
+	*x = WebhookSettings{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WebhookSettings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WebhookSettings) ProtoMessage() {}
+
+func (x *WebhookSettings) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WebhookSettings.ProtoReflect.Descriptor instead.
+func (*WebhookSettings) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *WebhookSettings) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *WebhookSettings) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *WebhookSettings) GetSettings() map[string]string {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+func (x *WebhookSettings) GetSecretHints() map[string]string {
+	if x != nil {
+		return x.SecretHints
+	}
+	return nil
+}
+
+func (x *WebhookSettings) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+func (x *WebhookSettings) GetUpdateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdateTime
+	}
+	return nil
+}
+
+type SaveWebhookRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	AppId string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	// The revision that was read. CRATE_SETTINGS_CHANGED when somebody changed
+	// the webhook since.
+	Revision int64 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	// One that is turned off gets nothing. Its settings stay.
+	Enabled bool `protobuf:"varint,3,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// All settings that are no secret. Those left out are not set.
+	Settings map[string]string `protobuf:"bytes,4,rep,name=settings,proto3" json:"settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// The secrets that are new.
+	Secrets map[string]string `protobuf:"bytes,5,rep,name=secrets,proto3" json:"secrets,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// The names of the secrets that stay as they are; any other is dropped.
+	KeepSecrets   []string `protobuf:"bytes,6,rep,name=keep_secrets,json=keepSecrets,proto3" json:"keep_secrets,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SaveWebhookRequest) Reset() {
+	*x = SaveWebhookRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SaveWebhookRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SaveWebhookRequest) ProtoMessage() {}
+
+func (x *SaveWebhookRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SaveWebhookRequest.ProtoReflect.Descriptor instead.
+func (*SaveWebhookRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *SaveWebhookRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *SaveWebhookRequest) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *SaveWebhookRequest) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *SaveWebhookRequest) GetSettings() map[string]string {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+func (x *SaveWebhookRequest) GetSecrets() map[string]string {
+	if x != nil {
+		return x.Secrets
+	}
+	return nil
+}
+
+func (x *SaveWebhookRequest) GetKeepSecrets() []string {
+	if x != nil {
+		return x.KeepSecrets
+	}
+	return nil
+}
+
+type DeleteWebhookRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteWebhookRequest) Reset() {
+	*x = DeleteWebhookRequest{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteWebhookRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteWebhookRequest) ProtoMessage() {}
+
+func (x *DeleteWebhookRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteWebhookRequest.ProtoReflect.Descriptor instead.
+func (*DeleteWebhookRequest) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *DeleteWebhookRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+type DeleteWebhookResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteWebhookResponse) Reset() {
+	*x = DeleteWebhookResponse{}
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteWebhookResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteWebhookResponse) ProtoMessage() {}
+
+func (x *DeleteWebhookResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteWebhookResponse.ProtoReflect.Descriptor instead.
+func (*DeleteWebhookResponse) Descriptor() ([]byte, []int) {
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{23}
+}
+
 type Limits struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	DailyUploads  int64                  `protobuf:"varint,1,opt,name=daily_uploads,json=dailyUploads,proto3" json:"daily_uploads,omitempty"`
@@ -512,7 +1645,7 @@ type Limits struct {
 
 func (x *Limits) Reset() {
 	*x = Limits{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[5]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -524,7 +1657,7 @@ func (x *Limits) String() string {
 func (*Limits) ProtoMessage() {}
 
 func (x *Limits) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[5]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -537,7 +1670,7 @@ func (x *Limits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Limits.ProtoReflect.Descriptor instead.
 func (*Limits) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{5}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Limits) GetDailyUploads() int64 {
@@ -564,19 +1697,25 @@ type Purpose struct {
 	Downloads Downloads `protobuf:"varint,3,opt,name=downloads,proto3,enum=crate.admin.v1.Downloads" json:"downloads,omitempty"`
 	// The content types taken, by name.
 	Types []*TypeLimit `protobuf:"bytes,4,rep,name=types,proto3" json:"types,omitempty"`
-	// How long after its completion a file is deleted; zero is never.
+	// How long after its completion a file is deleted; zero is never. A change
+	// holds for files completed from then on.
 	RetentionSeconds int64 `protobuf:"varint,5,opt,name=retention_seconds,json=retentionSeconds,proto3" json:"retention_seconds,omitempty"`
 	// Whether files stay when ward deletes who uploaded them.
 	KeepDeleted bool `protobuf:"varint,6,opt,name=keep_deleted,json=keepDeleted,proto3" json:"keep_deleted,omitempty"`
-	// The smaller versions of its images, by name.
-	Variants      []*Variant `protobuf:"bytes,7,rep,name=variants,proto3" json:"variants,omitempty"`
+	// The smaller versions of its images, up to 10.
+	Variants []*Variant `protobuf:"bytes,7,rep,name=variants,proto3" json:"variants,omitempty"`
+	// The bucket that its files go to, one of ListAppsResponse.buckets; empty is
+	// the first of them. Files stay in the bucket that they were uploaded to.
+	Bucket string `protobuf:"bytes,8,opt,name=bucket,proto3" json:"bucket,omitempty"`
+	// Whether it takes no more files. Those that it has can be downloaded.
+	Closed        bool `protobuf:"varint,9,opt,name=closed,proto3" json:"closed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Purpose) Reset() {
 	*x = Purpose{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[6]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -588,7 +1727,7 @@ func (x *Purpose) String() string {
 func (*Purpose) ProtoMessage() {}
 
 func (x *Purpose) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[6]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -601,7 +1740,7 @@ func (x *Purpose) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Purpose.ProtoReflect.Descriptor instead.
 func (*Purpose) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{6}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Purpose) GetName() string {
@@ -653,6 +1792,20 @@ func (x *Purpose) GetVariants() []*Variant {
 	return nil
 }
 
+func (x *Purpose) GetBucket() string {
+	if x != nil {
+		return x.Bucket
+	}
+	return ""
+}
+
+func (x *Purpose) GetClosed() bool {
+	if x != nil {
+		return x.Closed
+	}
+	return false
+}
+
 type TypeLimit struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	ContentType string                 `protobuf:"bytes,1,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
@@ -664,7 +1817,7 @@ type TypeLimit struct {
 
 func (x *TypeLimit) Reset() {
 	*x = TypeLimit{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[7]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -676,7 +1829,7 @@ func (x *TypeLimit) String() string {
 func (*TypeLimit) ProtoMessage() {}
 
 func (x *TypeLimit) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[7]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -689,7 +1842,7 @@ func (x *TypeLimit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TypeLimit.ProtoReflect.Descriptor instead.
 func (*TypeLimit) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{7}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *TypeLimit) GetContentType() string {
@@ -725,7 +1878,7 @@ type Variant struct {
 
 func (x *Variant) Reset() {
 	*x = Variant{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[8]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -737,7 +1890,7 @@ func (x *Variant) String() string {
 func (*Variant) ProtoMessage() {}
 
 func (x *Variant) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[8]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -750,7 +1903,7 @@ func (x *Variant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Variant.ProtoReflect.Descriptor instead.
 func (*Variant) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{8}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Variant) GetName() string {
@@ -805,7 +1958,7 @@ type GetOverviewRequest struct {
 
 func (x *GetOverviewRequest) Reset() {
 	*x = GetOverviewRequest{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[9]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -817,7 +1970,7 @@ func (x *GetOverviewRequest) String() string {
 func (*GetOverviewRequest) ProtoMessage() {}
 
 func (x *GetOverviewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[9]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -830,7 +1983,7 @@ func (x *GetOverviewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOverviewRequest.ProtoReflect.Descriptor instead.
 func (*GetOverviewRequest) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{9}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GetOverviewRequest) GetAppId() string {
@@ -842,7 +1995,7 @@ func (x *GetOverviewRequest) GetAppId() string {
 
 type Overview struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What completed files hold now, in the order of the configuration.
+	// What completed files hold now, by the ID of the app.
 	Apps []*AppUsage `protobuf:"bytes,1,rep,name=apps,proto3" json:"apps,omitempty"`
 	// The uploads of the last 30 days, today included, the oldest day first.
 	// Days without uploads are there, with zeros.
@@ -855,7 +2008,7 @@ type Overview struct {
 
 func (x *Overview) Reset() {
 	*x = Overview{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[10]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -867,7 +2020,7 @@ func (x *Overview) String() string {
 func (*Overview) ProtoMessage() {}
 
 func (x *Overview) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[10]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -880,7 +2033,7 @@ func (x *Overview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Overview.ProtoReflect.Descriptor instead.
 func (*Overview) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{10}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Overview) GetApps() []*AppUsage {
@@ -910,7 +2063,7 @@ type AppUsage struct {
 	AppId string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	Files int64                  `protobuf:"varint,2,opt,name=files,proto3" json:"files,omitempty"`
 	Bytes int64                  `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	// Those of the configuration, and any other that files were uploaded for.
+	// Those that the app has, and any other that files were uploaded for.
 	Purposes      []*PurposeUsage `protobuf:"bytes,4,rep,name=purposes,proto3" json:"purposes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -918,7 +2071,7 @@ type AppUsage struct {
 
 func (x *AppUsage) Reset() {
 	*x = AppUsage{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[11]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -930,7 +2083,7 @@ func (x *AppUsage) String() string {
 func (*AppUsage) ProtoMessage() {}
 
 func (x *AppUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[11]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -943,7 +2096,7 @@ func (x *AppUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppUsage.ProtoReflect.Descriptor instead.
 func (*AppUsage) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{11}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *AppUsage) GetAppId() string {
@@ -979,7 +2132,7 @@ type PurposeUsage struct {
 	Purpose string                 `protobuf:"bytes,1,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	Files   int64                  `protobuf:"varint,2,opt,name=files,proto3" json:"files,omitempty"`
 	Bytes   int64                  `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	// Whether the configuration still has it.
+	// Whether the app still has it.
 	Configured    bool `protobuf:"varint,4,opt,name=configured,proto3" json:"configured,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -987,7 +2140,7 @@ type PurposeUsage struct {
 
 func (x *PurposeUsage) Reset() {
 	*x = PurposeUsage{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[12]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -999,7 +2152,7 @@ func (x *PurposeUsage) String() string {
 func (*PurposeUsage) ProtoMessage() {}
 
 func (x *PurposeUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[12]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1012,7 +2165,7 @@ func (x *PurposeUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurposeUsage.ProtoReflect.Descriptor instead.
 func (*PurposeUsage) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{12}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *PurposeUsage) GetPurpose() string {
@@ -1063,7 +2216,7 @@ type UploadDay struct {
 
 func (x *UploadDay) Reset() {
 	*x = UploadDay{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[13]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1075,7 +2228,7 @@ func (x *UploadDay) String() string {
 func (*UploadDay) ProtoMessage() {}
 
 func (x *UploadDay) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[13]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1088,7 +2241,7 @@ func (x *UploadDay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadDay.ProtoReflect.Descriptor instead.
 func (*UploadDay) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{13}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *UploadDay) GetDay() string {
@@ -1138,7 +2291,7 @@ type ListFilesRequest struct {
 	AppId string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	// A whole user or machine ID, or "backend" for the app's own files.
 	Uploader string `protobuf:"bytes,2,opt,name=uploader,proto3" json:"uploader,omitempty"`
-	// A whole name, also of a purpose that is no longer configured.
+	// A whole name, also of a purpose that the app no longer has.
 	Purpose string `protobuf:"bytes,3,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	// The part of the content type before the slash, such as image.
 	TypeFamily string    `protobuf:"bytes,4,opt,name=type_family,json=typeFamily,proto3" json:"type_family,omitempty"`
@@ -1157,7 +2310,7 @@ type ListFilesRequest struct {
 
 func (x *ListFilesRequest) Reset() {
 	*x = ListFilesRequest{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[14]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1169,7 +2322,7 @@ func (x *ListFilesRequest) String() string {
 func (*ListFilesRequest) ProtoMessage() {}
 
 func (x *ListFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[14]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1182,7 +2335,7 @@ func (x *ListFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFilesRequest.ProtoReflect.Descriptor instead.
 func (*ListFilesRequest) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{14}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ListFilesRequest) GetAppId() string {
@@ -1268,7 +2421,7 @@ type ListFilesResponse struct {
 
 func (x *ListFilesResponse) Reset() {
 	*x = ListFilesResponse{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[15]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1280,7 +2433,7 @@ func (x *ListFilesResponse) String() string {
 func (*ListFilesResponse) ProtoMessage() {}
 
 func (x *ListFilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[15]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1293,7 +2446,7 @@ func (x *ListFilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFilesResponse.ProtoReflect.Descriptor instead.
 func (*ListFilesResponse) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{15}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListFilesResponse) GetFiles() []*File {
@@ -1338,7 +2491,7 @@ type File struct {
 
 func (x *File) Reset() {
 	*x = File{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[16]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1350,7 +2503,7 @@ func (x *File) String() string {
 func (*File) ProtoMessage() {}
 
 func (x *File) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[16]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1363,7 +2516,7 @@ func (x *File) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use File.ProtoReflect.Descriptor instead.
 func (*File) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{16}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *File) GetAppId() string {
@@ -1467,7 +2620,7 @@ type GetFileRequest struct {
 
 func (x *GetFileRequest) Reset() {
 	*x = GetFileRequest{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[17]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1479,7 +2632,7 @@ func (x *GetFileRequest) String() string {
 func (*GetFileRequest) ProtoMessage() {}
 
 func (x *GetFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[17]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1492,7 +2645,7 @@ func (x *GetFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFileRequest.ProtoReflect.Descriptor instead.
 func (*GetFileRequest) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{17}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GetFileRequest) GetAppId() string {
@@ -1526,20 +2679,22 @@ type FileDetail struct {
 	UploadUntil *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=upload_until,json=uploadUntil,proto3" json:"upload_until,omitempty"`
 	// Who may download it now, by its purpose.
 	Downloads Downloads `protobuf:"varint,8,opt,name=downloads,proto3,enum=crate.admin.v1.Downloads" json:"downloads,omitempty"`
-	// Whether the configuration still has its purpose. Files of one that it has
-	// not are for their uploader and the backend alone.
+	// Whether the app still has its purpose. Files of one that it has not are for
+	// their uploader and the backend alone.
 	PurposeConfigured bool `protobuf:"varint,9,opt,name=purpose_configured,json=purposeConfigured,proto3" json:"purpose_configured,omitempty"`
 	// The variants that it has, when it is an image.
 	Variants []*Variant `protobuf:"bytes,10,rep,name=variants,proto3" json:"variants,omitempty"`
 	// Whether ward deleted who uploaded it.
 	UploaderDeleted bool `protobuf:"varint,11,opt,name=uploader_deleted,json=uploaderDeleted,proto3" json:"uploader_deleted,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The bucket that holds it.
+	Bucket        string `protobuf:"bytes,12,opt,name=bucket,proto3" json:"bucket,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FileDetail) Reset() {
 	*x = FileDetail{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[18]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1551,7 +2706,7 @@ func (x *FileDetail) String() string {
 func (*FileDetail) ProtoMessage() {}
 
 func (x *FileDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[18]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1564,7 +2719,7 @@ func (x *FileDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileDetail.ProtoReflect.Descriptor instead.
 func (*FileDetail) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{18}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *FileDetail) GetFile() *File {
@@ -1644,6 +2799,13 @@ func (x *FileDetail) GetUploaderDeleted() bool {
 	return false
 }
 
+func (x *FileDetail) GetBucket() string {
+	if x != nil {
+		return x.Bucket
+	}
+	return ""
+}
+
 type OpenFileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	AppId string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
@@ -1659,7 +2821,7 @@ type OpenFileRequest struct {
 
 func (x *OpenFileRequest) Reset() {
 	*x = OpenFileRequest{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[19]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1671,7 +2833,7 @@ func (x *OpenFileRequest) String() string {
 func (*OpenFileRequest) ProtoMessage() {}
 
 func (x *OpenFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[19]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1684,7 +2846,7 @@ func (x *OpenFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenFileRequest.ProtoReflect.Descriptor instead.
 func (*OpenFileRequest) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{19}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *OpenFileRequest) GetAppId() string {
@@ -1728,7 +2890,7 @@ type OpenFileResponse struct {
 
 func (x *OpenFileResponse) Reset() {
 	*x = OpenFileResponse{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[20]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1740,7 +2902,7 @@ func (x *OpenFileResponse) String() string {
 func (*OpenFileResponse) ProtoMessage() {}
 
 func (x *OpenFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[20]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1753,7 +2915,7 @@ func (x *OpenFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenFileResponse.ProtoReflect.Descriptor instead.
 func (*OpenFileResponse) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{20}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *OpenFileResponse) GetUrl() string {
@@ -1789,7 +2951,7 @@ type DeleteFileRequest struct {
 
 func (x *DeleteFileRequest) Reset() {
 	*x = DeleteFileRequest{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[21]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1801,7 +2963,7 @@ func (x *DeleteFileRequest) String() string {
 func (*DeleteFileRequest) ProtoMessage() {}
 
 func (x *DeleteFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[21]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1814,7 +2976,7 @@ func (x *DeleteFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteFileRequest.ProtoReflect.Descriptor instead.
 func (*DeleteFileRequest) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{21}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *DeleteFileRequest) GetAppId() string {
@@ -1848,7 +3010,7 @@ type DeleteFileResponse struct {
 
 func (x *DeleteFileResponse) Reset() {
 	*x = DeleteFileResponse{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[22]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1860,7 +3022,7 @@ func (x *DeleteFileResponse) String() string {
 func (*DeleteFileResponse) ProtoMessage() {}
 
 func (x *DeleteFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[22]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1873,7 +3035,7 @@ func (x *DeleteFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteFileResponse.ProtoReflect.Descriptor instead.
 func (*DeleteFileResponse) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{22}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *DeleteFileResponse) GetFile() *File {
@@ -1894,7 +3056,7 @@ type GetUserRequest struct {
 
 func (x *GetUserRequest) Reset() {
 	*x = GetUserRequest{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[23]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1906,7 +3068,7 @@ func (x *GetUserRequest) String() string {
 func (*GetUserRequest) ProtoMessage() {}
 
 func (x *GetUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[23]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1919,7 +3081,7 @@ func (x *GetUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUserRequest.ProtoReflect.Descriptor instead.
 func (*GetUserRequest) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{23}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *GetUserRequest) GetAppId() string {
@@ -1958,7 +3120,7 @@ type User struct {
 
 func (x *User) Reset() {
 	*x = User{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[24]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1970,7 +3132,7 @@ func (x *User) String() string {
 func (*User) ProtoMessage() {}
 
 func (x *User) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[24]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1983,7 +3145,7 @@ func (x *User) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use User.ProtoReflect.Descriptor instead.
 func (*User) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{24}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *User) GetAppId() string {
@@ -2058,7 +3220,7 @@ type ListAuditEventsRequest struct {
 	AppId     string `protobuf:"bytes,3,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	// The ward user ID of the operator.
 	ActorId string `protobuf:"bytes,4,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
-	// file.open or file.delete.
+	// One of those of AuditEvent.
 	Action string `protobuf:"bytes,5,opt,name=action,proto3" json:"action,omitempty"`
 	// The key of a file.
 	ResourceId    string                 `protobuf:"bytes,6,opt,name=resource_id,json=resourceId,proto3" json:"resource_id,omitempty"`
@@ -2070,7 +3232,7 @@ type ListAuditEventsRequest struct {
 
 func (x *ListAuditEventsRequest) Reset() {
 	*x = ListAuditEventsRequest{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[25]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2082,7 +3244,7 @@ func (x *ListAuditEventsRequest) String() string {
 func (*ListAuditEventsRequest) ProtoMessage() {}
 
 func (x *ListAuditEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[25]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2095,7 +3257,7 @@ func (x *ListAuditEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListAuditEventsRequest) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{25}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ListAuditEventsRequest) GetPageSize() int32 {
@@ -2165,7 +3327,7 @@ type ListAuditEventsResponse struct {
 
 func (x *ListAuditEventsResponse) Reset() {
 	*x = ListAuditEventsResponse{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[26]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2177,7 +3339,7 @@ func (x *ListAuditEventsResponse) String() string {
 func (*ListAuditEventsResponse) ProtoMessage() {}
 
 func (x *ListAuditEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[26]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2190,7 +3352,7 @@ func (x *ListAuditEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListAuditEventsResponse) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{26}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ListAuditEventsResponse) GetEvents() []*AuditEvent {
@@ -2213,21 +3375,23 @@ type AuditEvent struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	AppId string                 `protobuf:"bytes,2,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	Time  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=time,proto3" json:"time,omitempty"`
-	// user, for an operator.
+	// user for an operator, system for "crate import".
 	ActorKind string `protobuf:"bytes,4,opt,name=actor_kind,json=actorKind,proto3" json:"actor_kind,omitempty"`
 	// The operator's ward user ID.
 	ActorId string `protobuf:"bytes,5,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
-	// file.open or file.delete.
+	// file.open, file.delete, app.create, app.update, app.ward_key, app.delete,
+	// key.create, key.revoke, webhook.save or webhook.delete.
 	Action string `protobuf:"bytes,6,opt,name=action,proto3" json:"action,omitempty"`
-	// file.
+	// file, app, key or webhook.
 	ResourceType string `protobuf:"bytes,7,opt,name=resource_type,json=resourceType,proto3" json:"resource_type,omitempty"`
-	// The key of the file.
+	// The key of the file, or the ID of the app or the key.
 	ResourceId string `protobuf:"bytes,8,opt,name=resource_id,json=resourceId,proto3" json:"resource_id,omitempty"`
 	// success.
 	Outcome string `protobuf:"bytes,9,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	// Why, in the operator's words.
 	Reason string `protobuf:"bytes,10,opt,name=reason,proto3" json:"reason,omitempty"`
-	// What the file was: its uploader, purpose, content_type, size and state.
+	// What the file was: its uploader, purpose, content_type, size and state. Of
+	// a change of settings, fields: the names of what was changed, and no value.
 	Attributes    map[string]string `protobuf:"bytes,11,rep,name=attributes,proto3" json:"attributes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	ClientIp      string            `protobuf:"bytes,12,opt,name=client_ip,json=clientIp,proto3" json:"client_ip,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2236,7 +3400,7 @@ type AuditEvent struct {
 
 func (x *AuditEvent) Reset() {
 	*x = AuditEvent{}
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[27]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2248,7 +3412,7 @@ func (x *AuditEvent) String() string {
 func (*AuditEvent) ProtoMessage() {}
 
 func (x *AuditEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_crate_admin_v1_admin_proto_msgTypes[27]
+	mi := &file_crate_admin_v1_admin_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2261,7 +3425,7 @@ func (x *AuditEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditEvent.ProtoReflect.Descriptor instead.
 func (*AuditEvent) Descriptor() ([]byte, []int) {
-	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{27}
+	return file_crate_admin_v1_admin_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *AuditEvent) GetId() string {
@@ -2353,24 +3517,110 @@ var File_crate_admin_v1_admin_proto protoreflect.FileDescriptor
 const file_crate_admin_v1_admin_proto_rawDesc = "" +
 	"\n" +
 	"\x1acrate/admin/v1/admin.proto\x12\x0ecrate.admin.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15trans/v1/access.proto\"\x14\n" +
-	"\x12GetOperatorRequest\"M\n" +
+	"\x12GetOperatorRequest\"i\n" +
 	"\bOperator\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05admin\x18\x03 \x01(\bR\x05admin\"\x11\n" +
-	"\x0fListAppsRequest\";\n" +
+	"\x05admin\x18\x03 \x01(\bR\x05admin\x12\x1a\n" +
+	"\bsettings\x18\x04 \x01(\bR\bsettings\"\x11\n" +
+	"\x0fListAppsRequest\"\x84\x01\n" +
 	"\x10ListAppsResponse\x12'\n" +
-	"\x04apps\x18\x01 \x03(\v2\x13.crate.admin.v1.AppR\x04apps\"\xb8\x01\n" +
+	"\x04apps\x18\x01 \x03(\v2\x13.crate.admin.v1.AppR\x04apps\x12\x18\n" +
+	"\abuckets\x18\x02 \x03(\tR\abuckets\x12-\n" +
+	"\x12variants_available\x18\x03 \x01(\bR\x11variantsAvailable\"\xa1\x02\n" +
 	"\x03App\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x123\n" +
 	"\bpurposes\x18\x03 \x03(\v2\x17.crate.admin.v1.PurposeR\bpurposes\x12.\n" +
 	"\x06limits\x18\x04 \x01(\v2\x16.crate.admin.v1.LimitsR\x06limits\x12!\n" +
-	"\fwebhook_host\x18\x05 \x01(\tR\vwebhookHost\"N\n" +
+	"\fwebhook_host\x18\x05 \x01(\tR\vwebhookHost\x12\x19\n" +
+	"\bicon_url\x18\x06 \x01(\tR\aiconUrl\x12\x18\n" +
+	"\aenabled\x18\a \x01(\bR\aenabled\x12\x18\n" +
+	"\aproblem\x18\b \x01(\tR\aproblem\x12\x18\n" +
+	"\astopped\x18\t \x01(\bR\astopped\"\x98\x02\n" +
+	"\vAppSettings\x12%\n" +
+	"\x03app\x18\x01 \x01(\v2\x13.crate.admin.v1.AppR\x03app\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\x03R\brevision\x12\"\n" +
+	"\rward_key_hint\x18\x03 \x01(\tR\vwardKeyHint\x12(\n" +
+	"\x10ward_key_problem\x18\x04 \x01(\tR\x0ewardKeyProblem\x12;\n" +
+	"\vcreate_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"createTime\x12;\n" +
+	"\vupdate_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"updateTime\"&\n" +
+	"\rGetAppRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\")\n" +
+	"\x10CreateAppRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\"\xc4\x01\n" +
+	"\x10UpdateAppRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\x03R\brevision\x12\x18\n" +
+	"\aenabled\x18\x03 \x01(\bR\aenabled\x123\n" +
+	"\bpurposes\x18\x04 \x03(\v2\x17.crate.admin.v1.PurposeR\bpurposes\x12.\n" +
+	"\x06limits\x18\x05 \x01(\v2\x16.crate.admin.v1.LimitsR\x06limits\"<\n" +
+	"\x11SetWardKeyRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\")\n" +
+	"\x10DeleteAppRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\"\x13\n" +
+	"\x11DeleteAppResponse\"+\n" +
+	"\x12ListAppKeysRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\"A\n" +
+	"\x13ListAppKeysResponse\x12*\n" +
+	"\x04keys\x18\x01 \x03(\v2\x16.crate.admin.v1.AppKeyR\x04keys\"\xa3\x01\n" +
+	"\x06AppKey\x12\x15\n" +
+	"\x06key_id\x18\x01 \x01(\tR\x05keyId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04hint\x18\x03 \x01(\tR\x04hint\x12;\n" +
+	"\vcreate_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"createTime\x12\x1d\n" +
+	"\n" +
+	"created_by\x18\x05 \x01(\tR\tcreatedBy\"@\n" +
+	"\x13CreateAppKeyRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"X\n" +
+	"\x14CreateAppKeyResponse\x12(\n" +
+	"\x03key\x18\x01 \x01(\v2\x16.crate.admin.v1.AppKeyR\x03key\x12\x16\n" +
+	"\x06secret\x18\x02 \x01(\tR\x06secret\"C\n" +
+	"\x13RevokeAppKeyRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x15\n" +
+	"\x06key_id\x18\x02 \x01(\tR\x05keyId\"\x16\n" +
+	"\x14RevokeAppKeyResponse\"*\n" +
+	"\x11GetWebhookRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\"\xbb\x03\n" +
+	"\x0fWebhookSettings\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\x03R\brevision\x12I\n" +
+	"\bsettings\x18\x03 \x03(\v2-.crate.admin.v1.WebhookSettings.SettingsEntryR\bsettings\x12S\n" +
+	"\fsecret_hints\x18\x04 \x03(\v20.crate.admin.v1.WebhookSettings.SecretHintsEntryR\vsecretHints\x12\x18\n" +
+	"\aproblem\x18\x05 \x01(\tR\aproblem\x12;\n" +
+	"\vupdate_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"updateTime\x1a;\n" +
+	"\rSettingsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a>\n" +
+	"\x10SecretHintsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x96\x03\n" +
+	"\x12SaveWebhookRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\x03R\brevision\x12\x18\n" +
+	"\aenabled\x18\x03 \x01(\bR\aenabled\x12L\n" +
+	"\bsettings\x18\x04 \x03(\v20.crate.admin.v1.SaveWebhookRequest.SettingsEntryR\bsettings\x12I\n" +
+	"\asecrets\x18\x05 \x03(\v2/.crate.admin.v1.SaveWebhookRequest.SecretsEntryR\asecrets\x12!\n" +
+	"\fkeep_secrets\x18\x06 \x03(\tR\vkeepSecrets\x1a;\n" +
+	"\rSettingsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a:\n" +
+	"\fSecretsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"-\n" +
+	"\x14DeleteWebhookRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\"\x17\n" +
+	"\x15DeleteWebhookResponse\"N\n" +
 	"\x06Limits\x12#\n" +
 	"\rdaily_uploads\x18\x01 \x01(\x03R\fdailyUploads\x12\x1f\n" +
 	"\vdaily_bytes\x18\x02 \x01(\x03R\n" +
-	"dailyBytes\"\xaa\x02\n" +
+	"dailyBytes\"\xda\x02\n" +
 	"\aPurpose\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
 	"\tuploaders\x18\x02 \x03(\tR\tuploaders\x127\n" +
@@ -2378,7 +3628,9 @@ const file_crate_admin_v1_admin_proto_rawDesc = "" +
 	"\x05types\x18\x04 \x03(\v2\x19.crate.admin.v1.TypeLimitR\x05types\x12+\n" +
 	"\x11retention_seconds\x18\x05 \x01(\x03R\x10retentionSeconds\x12!\n" +
 	"\fkeep_deleted\x18\x06 \x01(\bR\vkeepDeleted\x123\n" +
-	"\bvariants\x18\a \x03(\v2\x17.crate.admin.v1.VariantR\bvariants\"I\n" +
+	"\bvariants\x18\a \x03(\v2\x17.crate.admin.v1.VariantR\bvariants\x12\x16\n" +
+	"\x06bucket\x18\b \x01(\tR\x06bucket\x12\x16\n" +
+	"\x06closed\x18\t \x01(\bR\x06closed\"I\n" +
 	"\tTypeLimit\x12!\n" +
 	"\fcontent_type\x18\x01 \x01(\tR\vcontentType\x12\x19\n" +
 	"\bmax_size\x18\x02 \x01(\x03R\amaxSize\"\x95\x01\n" +
@@ -2451,7 +3703,7 @@ const file_crate_admin_v1_admin_proto_rawDesc = "" +
 	"deleteTime\"9\n" +
 	"\x0eGetFileRequest\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key\"\xc6\x03\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\"\xde\x03\n" +
 	"\n" +
 	"FileDetail\x12(\n" +
 	"\x04file\x18\x01 \x01(\v2\x14.crate.admin.v1.FileR\x04file\x12\x16\n" +
@@ -2466,7 +3718,8 @@ const file_crate_admin_v1_admin_proto_rawDesc = "" +
 	"\x12purpose_configured\x18\t \x01(\bR\x11purposeConfigured\x123\n" +
 	"\bvariants\x18\n" +
 	" \x03(\v2\x17.crate.admin.v1.VariantR\bvariants\x12)\n" +
-	"\x10uploader_deleted\x18\v \x01(\bR\x0fuploaderDeleted\"r\n" +
+	"\x10uploader_deleted\x18\v \x01(\bR\x0fuploaderDeleted\x12\x16\n" +
+	"\x06bucket\x18\f \x01(\tR\x06bucket\"r\n" +
 	"\x0fOpenFileRequest\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x1e\n" +
@@ -2555,10 +3808,23 @@ const file_crate_admin_v1_admin_proto_rawDesc = "" +
 	"\x19UPLOADER_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12UPLOADER_KIND_USER\x10\x01\x12\x19\n" +
 	"\x15UPLOADER_KIND_MACHINE\x10\x02\x12\x19\n" +
-	"\x15UPLOADER_KIND_BACKEND\x10\x032\xe5\b\n" +
+	"\x15UPLOADER_KIND_BACKEND\x10\x032\xd2\x13\n" +
 	"\fAdminService\x12k\n" +
 	"\vGetOperator\x12\".crate.admin.v1.GetOperatorRequest\x1a\x18.crate.admin.v1.Operator\"\x1e\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/admin/operator\x12i\n" +
-	"\bListApps\x12\x1f.crate.admin.v1.ListAppsRequest\x1a .crate.admin.v1.ListAppsResponse\"\x1a\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/admin/apps\x12k\n" +
+	"\bListApps\x12\x1f.crate.admin.v1.ListAppsRequest\x1a .crate.admin.v1.ListAppsResponse\"\x1a\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/admin/apps\x12i\n" +
+	"\x06GetApp\x12\x1d.crate.admin.v1.GetAppRequest\x1a\x1b.crate.admin.v1.AppSettings\"#\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/admin/apps/{app_id}\x12i\n" +
+	"\tCreateApp\x12 .crate.admin.v1.CreateAppRequest\x1a\x1b.crate.admin.v1.AppSettings\"\x1d\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02\x13:\x01*\"\x0e/v1/admin/apps\x12r\n" +
+	"\tUpdateApp\x12 .crate.admin.v1.UpdateAppRequest\x1a\x1b.crate.admin.v1.AppSettings\"&\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02\x1c:\x01*\x1a\x17/v1/admin/apps/{app_id}\x12\x7f\n" +
+	"\n" +
+	"SetWardKey\x12!.crate.admin.v1.SetWardKeyRequest\x1a\x1b.crate.admin.v1.AppSettings\"1\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/admin/apps/{app_id}:setWardKey\x12u\n" +
+	"\tDeleteApp\x12 .crate.admin.v1.DeleteAppRequest\x1a!.crate.admin.v1.DeleteAppResponse\"#\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02\x19*\x17/v1/admin/apps/{app_id}\x12\x80\x01\n" +
+	"\vListAppKeys\x12\".crate.admin.v1.ListAppKeysRequest\x1a#.crate.admin.v1.ListAppKeysResponse\"(\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02\x1e\x12\x1c/v1/admin/apps/{app_id}/keys\x12\x86\x01\n" +
+	"\fCreateAppKey\x12#.crate.admin.v1.CreateAppKeyRequest\x1a$.crate.admin.v1.CreateAppKeyResponse\"+\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/admin/apps/{app_id}/keys\x12\x8c\x01\n" +
+	"\fRevokeAppKey\x12#.crate.admin.v1.RevokeAppKeyRequest\x1a$.crate.admin.v1.RevokeAppKeyResponse\"1\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02'*%/v1/admin/apps/{app_id}/keys/{key_id}\x12}\n" +
+	"\n" +
+	"GetWebhook\x12!.crate.admin.v1.GetWebhookRequest\x1a\x1f.crate.admin.v1.WebhookSettings\"+\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02!\x12\x1f/v1/admin/apps/{app_id}/webhook\x12\x82\x01\n" +
+	"\vSaveWebhook\x12\".crate.admin.v1.SaveWebhookRequest\x1a\x1f.crate.admin.v1.WebhookSettings\".\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02$:\x01*\x1a\x1f/v1/admin/apps/{app_id}/webhook\x12\x89\x01\n" +
+	"\rDeleteWebhook\x12$.crate.admin.v1.DeleteWebhookRequest\x1a%.crate.admin.v1.DeleteWebhookResponse\"+\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02!*\x1f/v1/admin/apps/{app_id}/webhook\x12k\n" +
 	"\vGetOverview\x12\".crate.admin.v1.GetOverviewRequest\x1a\x18.crate.admin.v1.Overview\"\x1e\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/admin/overview\x12{\n" +
 	"\tListFiles\x12 .crate.admin.v1.ListFilesRequest\x1a!.crate.admin.v1.ListFilesResponse\")\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/admin/apps/{app_id}/files\x12z\n" +
 	"\aGetFile\x12\x1e.crate.admin.v1.GetFileRequest\x1a\x1a.crate.admin.v1.FileDetail\"3\x9a\xff\x1a\x00\x82\xd3\xe4\x93\x02)\x12'/v1/admin/apps/{app_id}/files/{key=*/*}\x12\x8a\x01\n" +
@@ -2581,7 +3847,7 @@ func file_crate_admin_v1_admin_proto_rawDescGZIP() []byte {
 }
 
 var file_crate_admin_v1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_crate_admin_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_crate_admin_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_crate_admin_v1_admin_proto_goTypes = []any{
 	(Downloads)(0),                  // 0: crate.admin.v1.Downloads
 	(FileState)(0),                  // 1: crate.admin.v1.FileState
@@ -2592,92 +3858,150 @@ var file_crate_admin_v1_admin_proto_goTypes = []any{
 	(*ListAppsRequest)(nil),         // 6: crate.admin.v1.ListAppsRequest
 	(*ListAppsResponse)(nil),        // 7: crate.admin.v1.ListAppsResponse
 	(*App)(nil),                     // 8: crate.admin.v1.App
-	(*Limits)(nil),                  // 9: crate.admin.v1.Limits
-	(*Purpose)(nil),                 // 10: crate.admin.v1.Purpose
-	(*TypeLimit)(nil),               // 11: crate.admin.v1.TypeLimit
-	(*Variant)(nil),                 // 12: crate.admin.v1.Variant
-	(*GetOverviewRequest)(nil),      // 13: crate.admin.v1.GetOverviewRequest
-	(*Overview)(nil),                // 14: crate.admin.v1.Overview
-	(*AppUsage)(nil),                // 15: crate.admin.v1.AppUsage
-	(*PurposeUsage)(nil),            // 16: crate.admin.v1.PurposeUsage
-	(*UploadDay)(nil),               // 17: crate.admin.v1.UploadDay
-	(*ListFilesRequest)(nil),        // 18: crate.admin.v1.ListFilesRequest
-	(*ListFilesResponse)(nil),       // 19: crate.admin.v1.ListFilesResponse
-	(*File)(nil),                    // 20: crate.admin.v1.File
-	(*GetFileRequest)(nil),          // 21: crate.admin.v1.GetFileRequest
-	(*FileDetail)(nil),              // 22: crate.admin.v1.FileDetail
-	(*OpenFileRequest)(nil),         // 23: crate.admin.v1.OpenFileRequest
-	(*OpenFileResponse)(nil),        // 24: crate.admin.v1.OpenFileResponse
-	(*DeleteFileRequest)(nil),       // 25: crate.admin.v1.DeleteFileRequest
-	(*DeleteFileResponse)(nil),      // 26: crate.admin.v1.DeleteFileResponse
-	(*GetUserRequest)(nil),          // 27: crate.admin.v1.GetUserRequest
-	(*User)(nil),                    // 28: crate.admin.v1.User
-	(*ListAuditEventsRequest)(nil),  // 29: crate.admin.v1.ListAuditEventsRequest
-	(*ListAuditEventsResponse)(nil), // 30: crate.admin.v1.ListAuditEventsResponse
-	(*AuditEvent)(nil),              // 31: crate.admin.v1.AuditEvent
-	nil,                             // 32: crate.admin.v1.OpenFileResponse.VariantUrlsEntry
-	nil,                             // 33: crate.admin.v1.AuditEvent.AttributesEntry
-	(*timestamppb.Timestamp)(nil),   // 34: google.protobuf.Timestamp
+	(*AppSettings)(nil),             // 9: crate.admin.v1.AppSettings
+	(*GetAppRequest)(nil),           // 10: crate.admin.v1.GetAppRequest
+	(*CreateAppRequest)(nil),        // 11: crate.admin.v1.CreateAppRequest
+	(*UpdateAppRequest)(nil),        // 12: crate.admin.v1.UpdateAppRequest
+	(*SetWardKeyRequest)(nil),       // 13: crate.admin.v1.SetWardKeyRequest
+	(*DeleteAppRequest)(nil),        // 14: crate.admin.v1.DeleteAppRequest
+	(*DeleteAppResponse)(nil),       // 15: crate.admin.v1.DeleteAppResponse
+	(*ListAppKeysRequest)(nil),      // 16: crate.admin.v1.ListAppKeysRequest
+	(*ListAppKeysResponse)(nil),     // 17: crate.admin.v1.ListAppKeysResponse
+	(*AppKey)(nil),                  // 18: crate.admin.v1.AppKey
+	(*CreateAppKeyRequest)(nil),     // 19: crate.admin.v1.CreateAppKeyRequest
+	(*CreateAppKeyResponse)(nil),    // 20: crate.admin.v1.CreateAppKeyResponse
+	(*RevokeAppKeyRequest)(nil),     // 21: crate.admin.v1.RevokeAppKeyRequest
+	(*RevokeAppKeyResponse)(nil),    // 22: crate.admin.v1.RevokeAppKeyResponse
+	(*GetWebhookRequest)(nil),       // 23: crate.admin.v1.GetWebhookRequest
+	(*WebhookSettings)(nil),         // 24: crate.admin.v1.WebhookSettings
+	(*SaveWebhookRequest)(nil),      // 25: crate.admin.v1.SaveWebhookRequest
+	(*DeleteWebhookRequest)(nil),    // 26: crate.admin.v1.DeleteWebhookRequest
+	(*DeleteWebhookResponse)(nil),   // 27: crate.admin.v1.DeleteWebhookResponse
+	(*Limits)(nil),                  // 28: crate.admin.v1.Limits
+	(*Purpose)(nil),                 // 29: crate.admin.v1.Purpose
+	(*TypeLimit)(nil),               // 30: crate.admin.v1.TypeLimit
+	(*Variant)(nil),                 // 31: crate.admin.v1.Variant
+	(*GetOverviewRequest)(nil),      // 32: crate.admin.v1.GetOverviewRequest
+	(*Overview)(nil),                // 33: crate.admin.v1.Overview
+	(*AppUsage)(nil),                // 34: crate.admin.v1.AppUsage
+	(*PurposeUsage)(nil),            // 35: crate.admin.v1.PurposeUsage
+	(*UploadDay)(nil),               // 36: crate.admin.v1.UploadDay
+	(*ListFilesRequest)(nil),        // 37: crate.admin.v1.ListFilesRequest
+	(*ListFilesResponse)(nil),       // 38: crate.admin.v1.ListFilesResponse
+	(*File)(nil),                    // 39: crate.admin.v1.File
+	(*GetFileRequest)(nil),          // 40: crate.admin.v1.GetFileRequest
+	(*FileDetail)(nil),              // 41: crate.admin.v1.FileDetail
+	(*OpenFileRequest)(nil),         // 42: crate.admin.v1.OpenFileRequest
+	(*OpenFileResponse)(nil),        // 43: crate.admin.v1.OpenFileResponse
+	(*DeleteFileRequest)(nil),       // 44: crate.admin.v1.DeleteFileRequest
+	(*DeleteFileResponse)(nil),      // 45: crate.admin.v1.DeleteFileResponse
+	(*GetUserRequest)(nil),          // 46: crate.admin.v1.GetUserRequest
+	(*User)(nil),                    // 47: crate.admin.v1.User
+	(*ListAuditEventsRequest)(nil),  // 48: crate.admin.v1.ListAuditEventsRequest
+	(*ListAuditEventsResponse)(nil), // 49: crate.admin.v1.ListAuditEventsResponse
+	(*AuditEvent)(nil),              // 50: crate.admin.v1.AuditEvent
+	nil,                             // 51: crate.admin.v1.WebhookSettings.SettingsEntry
+	nil,                             // 52: crate.admin.v1.WebhookSettings.SecretHintsEntry
+	nil,                             // 53: crate.admin.v1.SaveWebhookRequest.SettingsEntry
+	nil,                             // 54: crate.admin.v1.SaveWebhookRequest.SecretsEntry
+	nil,                             // 55: crate.admin.v1.OpenFileResponse.VariantUrlsEntry
+	nil,                             // 56: crate.admin.v1.AuditEvent.AttributesEntry
+	(*timestamppb.Timestamp)(nil),   // 57: google.protobuf.Timestamp
 }
 var file_crate_admin_v1_admin_proto_depIdxs = []int32{
 	8,  // 0: crate.admin.v1.ListAppsResponse.apps:type_name -> crate.admin.v1.App
-	10, // 1: crate.admin.v1.App.purposes:type_name -> crate.admin.v1.Purpose
-	9,  // 2: crate.admin.v1.App.limits:type_name -> crate.admin.v1.Limits
-	0,  // 3: crate.admin.v1.Purpose.downloads:type_name -> crate.admin.v1.Downloads
-	11, // 4: crate.admin.v1.Purpose.types:type_name -> crate.admin.v1.TypeLimit
-	12, // 5: crate.admin.v1.Purpose.variants:type_name -> crate.admin.v1.Variant
-	15, // 6: crate.admin.v1.Overview.apps:type_name -> crate.admin.v1.AppUsage
-	17, // 7: crate.admin.v1.Overview.days:type_name -> crate.admin.v1.UploadDay
-	17, // 8: crate.admin.v1.Overview.total:type_name -> crate.admin.v1.UploadDay
-	16, // 9: crate.admin.v1.AppUsage.purposes:type_name -> crate.admin.v1.PurposeUsage
-	1,  // 10: crate.admin.v1.ListFilesRequest.state:type_name -> crate.admin.v1.FileState
-	34, // 11: crate.admin.v1.ListFilesRequest.since:type_name -> google.protobuf.Timestamp
-	34, // 12: crate.admin.v1.ListFilesRequest.until:type_name -> google.protobuf.Timestamp
-	2,  // 13: crate.admin.v1.ListFilesRequest.order:type_name -> crate.admin.v1.FileOrder
-	20, // 14: crate.admin.v1.ListFilesResponse.files:type_name -> crate.admin.v1.File
-	3,  // 15: crate.admin.v1.File.uploader_kind:type_name -> crate.admin.v1.UploaderKind
-	1,  // 16: crate.admin.v1.File.state:type_name -> crate.admin.v1.FileState
-	34, // 17: crate.admin.v1.File.create_time:type_name -> google.protobuf.Timestamp
-	34, // 18: crate.admin.v1.File.complete_time:type_name -> google.protobuf.Timestamp
-	34, // 19: crate.admin.v1.File.expire_time:type_name -> google.protobuf.Timestamp
-	34, // 20: crate.admin.v1.File.delete_time:type_name -> google.protobuf.Timestamp
-	20, // 21: crate.admin.v1.FileDetail.file:type_name -> crate.admin.v1.File
-	34, // 22: crate.admin.v1.FileDetail.upload_until:type_name -> google.protobuf.Timestamp
-	0,  // 23: crate.admin.v1.FileDetail.downloads:type_name -> crate.admin.v1.Downloads
-	12, // 24: crate.admin.v1.FileDetail.variants:type_name -> crate.admin.v1.Variant
-	34, // 25: crate.admin.v1.OpenFileResponse.expire_time:type_name -> google.protobuf.Timestamp
-	32, // 26: crate.admin.v1.OpenFileResponse.variant_urls:type_name -> crate.admin.v1.OpenFileResponse.VariantUrlsEntry
-	20, // 27: crate.admin.v1.DeleteFileResponse.file:type_name -> crate.admin.v1.File
-	3,  // 28: crate.admin.v1.User.kind:type_name -> crate.admin.v1.UploaderKind
-	9,  // 29: crate.admin.v1.User.limits:type_name -> crate.admin.v1.Limits
-	34, // 30: crate.admin.v1.ListAuditEventsRequest.since:type_name -> google.protobuf.Timestamp
-	34, // 31: crate.admin.v1.ListAuditEventsRequest.until:type_name -> google.protobuf.Timestamp
-	31, // 32: crate.admin.v1.ListAuditEventsResponse.events:type_name -> crate.admin.v1.AuditEvent
-	34, // 33: crate.admin.v1.AuditEvent.time:type_name -> google.protobuf.Timestamp
-	33, // 34: crate.admin.v1.AuditEvent.attributes:type_name -> crate.admin.v1.AuditEvent.AttributesEntry
-	4,  // 35: crate.admin.v1.AdminService.GetOperator:input_type -> crate.admin.v1.GetOperatorRequest
-	6,  // 36: crate.admin.v1.AdminService.ListApps:input_type -> crate.admin.v1.ListAppsRequest
-	13, // 37: crate.admin.v1.AdminService.GetOverview:input_type -> crate.admin.v1.GetOverviewRequest
-	18, // 38: crate.admin.v1.AdminService.ListFiles:input_type -> crate.admin.v1.ListFilesRequest
-	21, // 39: crate.admin.v1.AdminService.GetFile:input_type -> crate.admin.v1.GetFileRequest
-	23, // 40: crate.admin.v1.AdminService.OpenFile:input_type -> crate.admin.v1.OpenFileRequest
-	25, // 41: crate.admin.v1.AdminService.DeleteFile:input_type -> crate.admin.v1.DeleteFileRequest
-	27, // 42: crate.admin.v1.AdminService.GetUser:input_type -> crate.admin.v1.GetUserRequest
-	29, // 43: crate.admin.v1.AdminService.ListAuditEvents:input_type -> crate.admin.v1.ListAuditEventsRequest
-	5,  // 44: crate.admin.v1.AdminService.GetOperator:output_type -> crate.admin.v1.Operator
-	7,  // 45: crate.admin.v1.AdminService.ListApps:output_type -> crate.admin.v1.ListAppsResponse
-	14, // 46: crate.admin.v1.AdminService.GetOverview:output_type -> crate.admin.v1.Overview
-	19, // 47: crate.admin.v1.AdminService.ListFiles:output_type -> crate.admin.v1.ListFilesResponse
-	22, // 48: crate.admin.v1.AdminService.GetFile:output_type -> crate.admin.v1.FileDetail
-	24, // 49: crate.admin.v1.AdminService.OpenFile:output_type -> crate.admin.v1.OpenFileResponse
-	26, // 50: crate.admin.v1.AdminService.DeleteFile:output_type -> crate.admin.v1.DeleteFileResponse
-	28, // 51: crate.admin.v1.AdminService.GetUser:output_type -> crate.admin.v1.User
-	30, // 52: crate.admin.v1.AdminService.ListAuditEvents:output_type -> crate.admin.v1.ListAuditEventsResponse
-	44, // [44:53] is the sub-list for method output_type
-	35, // [35:44] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	29, // 1: crate.admin.v1.App.purposes:type_name -> crate.admin.v1.Purpose
+	28, // 2: crate.admin.v1.App.limits:type_name -> crate.admin.v1.Limits
+	8,  // 3: crate.admin.v1.AppSettings.app:type_name -> crate.admin.v1.App
+	57, // 4: crate.admin.v1.AppSettings.create_time:type_name -> google.protobuf.Timestamp
+	57, // 5: crate.admin.v1.AppSettings.update_time:type_name -> google.protobuf.Timestamp
+	29, // 6: crate.admin.v1.UpdateAppRequest.purposes:type_name -> crate.admin.v1.Purpose
+	28, // 7: crate.admin.v1.UpdateAppRequest.limits:type_name -> crate.admin.v1.Limits
+	18, // 8: crate.admin.v1.ListAppKeysResponse.keys:type_name -> crate.admin.v1.AppKey
+	57, // 9: crate.admin.v1.AppKey.create_time:type_name -> google.protobuf.Timestamp
+	18, // 10: crate.admin.v1.CreateAppKeyResponse.key:type_name -> crate.admin.v1.AppKey
+	51, // 11: crate.admin.v1.WebhookSettings.settings:type_name -> crate.admin.v1.WebhookSettings.SettingsEntry
+	52, // 12: crate.admin.v1.WebhookSettings.secret_hints:type_name -> crate.admin.v1.WebhookSettings.SecretHintsEntry
+	57, // 13: crate.admin.v1.WebhookSettings.update_time:type_name -> google.protobuf.Timestamp
+	53, // 14: crate.admin.v1.SaveWebhookRequest.settings:type_name -> crate.admin.v1.SaveWebhookRequest.SettingsEntry
+	54, // 15: crate.admin.v1.SaveWebhookRequest.secrets:type_name -> crate.admin.v1.SaveWebhookRequest.SecretsEntry
+	0,  // 16: crate.admin.v1.Purpose.downloads:type_name -> crate.admin.v1.Downloads
+	30, // 17: crate.admin.v1.Purpose.types:type_name -> crate.admin.v1.TypeLimit
+	31, // 18: crate.admin.v1.Purpose.variants:type_name -> crate.admin.v1.Variant
+	34, // 19: crate.admin.v1.Overview.apps:type_name -> crate.admin.v1.AppUsage
+	36, // 20: crate.admin.v1.Overview.days:type_name -> crate.admin.v1.UploadDay
+	36, // 21: crate.admin.v1.Overview.total:type_name -> crate.admin.v1.UploadDay
+	35, // 22: crate.admin.v1.AppUsage.purposes:type_name -> crate.admin.v1.PurposeUsage
+	1,  // 23: crate.admin.v1.ListFilesRequest.state:type_name -> crate.admin.v1.FileState
+	57, // 24: crate.admin.v1.ListFilesRequest.since:type_name -> google.protobuf.Timestamp
+	57, // 25: crate.admin.v1.ListFilesRequest.until:type_name -> google.protobuf.Timestamp
+	2,  // 26: crate.admin.v1.ListFilesRequest.order:type_name -> crate.admin.v1.FileOrder
+	39, // 27: crate.admin.v1.ListFilesResponse.files:type_name -> crate.admin.v1.File
+	3,  // 28: crate.admin.v1.File.uploader_kind:type_name -> crate.admin.v1.UploaderKind
+	1,  // 29: crate.admin.v1.File.state:type_name -> crate.admin.v1.FileState
+	57, // 30: crate.admin.v1.File.create_time:type_name -> google.protobuf.Timestamp
+	57, // 31: crate.admin.v1.File.complete_time:type_name -> google.protobuf.Timestamp
+	57, // 32: crate.admin.v1.File.expire_time:type_name -> google.protobuf.Timestamp
+	57, // 33: crate.admin.v1.File.delete_time:type_name -> google.protobuf.Timestamp
+	39, // 34: crate.admin.v1.FileDetail.file:type_name -> crate.admin.v1.File
+	57, // 35: crate.admin.v1.FileDetail.upload_until:type_name -> google.protobuf.Timestamp
+	0,  // 36: crate.admin.v1.FileDetail.downloads:type_name -> crate.admin.v1.Downloads
+	31, // 37: crate.admin.v1.FileDetail.variants:type_name -> crate.admin.v1.Variant
+	57, // 38: crate.admin.v1.OpenFileResponse.expire_time:type_name -> google.protobuf.Timestamp
+	55, // 39: crate.admin.v1.OpenFileResponse.variant_urls:type_name -> crate.admin.v1.OpenFileResponse.VariantUrlsEntry
+	39, // 40: crate.admin.v1.DeleteFileResponse.file:type_name -> crate.admin.v1.File
+	3,  // 41: crate.admin.v1.User.kind:type_name -> crate.admin.v1.UploaderKind
+	28, // 42: crate.admin.v1.User.limits:type_name -> crate.admin.v1.Limits
+	57, // 43: crate.admin.v1.ListAuditEventsRequest.since:type_name -> google.protobuf.Timestamp
+	57, // 44: crate.admin.v1.ListAuditEventsRequest.until:type_name -> google.protobuf.Timestamp
+	50, // 45: crate.admin.v1.ListAuditEventsResponse.events:type_name -> crate.admin.v1.AuditEvent
+	57, // 46: crate.admin.v1.AuditEvent.time:type_name -> google.protobuf.Timestamp
+	56, // 47: crate.admin.v1.AuditEvent.attributes:type_name -> crate.admin.v1.AuditEvent.AttributesEntry
+	4,  // 48: crate.admin.v1.AdminService.GetOperator:input_type -> crate.admin.v1.GetOperatorRequest
+	6,  // 49: crate.admin.v1.AdminService.ListApps:input_type -> crate.admin.v1.ListAppsRequest
+	10, // 50: crate.admin.v1.AdminService.GetApp:input_type -> crate.admin.v1.GetAppRequest
+	11, // 51: crate.admin.v1.AdminService.CreateApp:input_type -> crate.admin.v1.CreateAppRequest
+	12, // 52: crate.admin.v1.AdminService.UpdateApp:input_type -> crate.admin.v1.UpdateAppRequest
+	13, // 53: crate.admin.v1.AdminService.SetWardKey:input_type -> crate.admin.v1.SetWardKeyRequest
+	14, // 54: crate.admin.v1.AdminService.DeleteApp:input_type -> crate.admin.v1.DeleteAppRequest
+	16, // 55: crate.admin.v1.AdminService.ListAppKeys:input_type -> crate.admin.v1.ListAppKeysRequest
+	19, // 56: crate.admin.v1.AdminService.CreateAppKey:input_type -> crate.admin.v1.CreateAppKeyRequest
+	21, // 57: crate.admin.v1.AdminService.RevokeAppKey:input_type -> crate.admin.v1.RevokeAppKeyRequest
+	23, // 58: crate.admin.v1.AdminService.GetWebhook:input_type -> crate.admin.v1.GetWebhookRequest
+	25, // 59: crate.admin.v1.AdminService.SaveWebhook:input_type -> crate.admin.v1.SaveWebhookRequest
+	26, // 60: crate.admin.v1.AdminService.DeleteWebhook:input_type -> crate.admin.v1.DeleteWebhookRequest
+	32, // 61: crate.admin.v1.AdminService.GetOverview:input_type -> crate.admin.v1.GetOverviewRequest
+	37, // 62: crate.admin.v1.AdminService.ListFiles:input_type -> crate.admin.v1.ListFilesRequest
+	40, // 63: crate.admin.v1.AdminService.GetFile:input_type -> crate.admin.v1.GetFileRequest
+	42, // 64: crate.admin.v1.AdminService.OpenFile:input_type -> crate.admin.v1.OpenFileRequest
+	44, // 65: crate.admin.v1.AdminService.DeleteFile:input_type -> crate.admin.v1.DeleteFileRequest
+	46, // 66: crate.admin.v1.AdminService.GetUser:input_type -> crate.admin.v1.GetUserRequest
+	48, // 67: crate.admin.v1.AdminService.ListAuditEvents:input_type -> crate.admin.v1.ListAuditEventsRequest
+	5,  // 68: crate.admin.v1.AdminService.GetOperator:output_type -> crate.admin.v1.Operator
+	7,  // 69: crate.admin.v1.AdminService.ListApps:output_type -> crate.admin.v1.ListAppsResponse
+	9,  // 70: crate.admin.v1.AdminService.GetApp:output_type -> crate.admin.v1.AppSettings
+	9,  // 71: crate.admin.v1.AdminService.CreateApp:output_type -> crate.admin.v1.AppSettings
+	9,  // 72: crate.admin.v1.AdminService.UpdateApp:output_type -> crate.admin.v1.AppSettings
+	9,  // 73: crate.admin.v1.AdminService.SetWardKey:output_type -> crate.admin.v1.AppSettings
+	15, // 74: crate.admin.v1.AdminService.DeleteApp:output_type -> crate.admin.v1.DeleteAppResponse
+	17, // 75: crate.admin.v1.AdminService.ListAppKeys:output_type -> crate.admin.v1.ListAppKeysResponse
+	20, // 76: crate.admin.v1.AdminService.CreateAppKey:output_type -> crate.admin.v1.CreateAppKeyResponse
+	22, // 77: crate.admin.v1.AdminService.RevokeAppKey:output_type -> crate.admin.v1.RevokeAppKeyResponse
+	24, // 78: crate.admin.v1.AdminService.GetWebhook:output_type -> crate.admin.v1.WebhookSettings
+	24, // 79: crate.admin.v1.AdminService.SaveWebhook:output_type -> crate.admin.v1.WebhookSettings
+	27, // 80: crate.admin.v1.AdminService.DeleteWebhook:output_type -> crate.admin.v1.DeleteWebhookResponse
+	33, // 81: crate.admin.v1.AdminService.GetOverview:output_type -> crate.admin.v1.Overview
+	38, // 82: crate.admin.v1.AdminService.ListFiles:output_type -> crate.admin.v1.ListFilesResponse
+	41, // 83: crate.admin.v1.AdminService.GetFile:output_type -> crate.admin.v1.FileDetail
+	43, // 84: crate.admin.v1.AdminService.OpenFile:output_type -> crate.admin.v1.OpenFileResponse
+	45, // 85: crate.admin.v1.AdminService.DeleteFile:output_type -> crate.admin.v1.DeleteFileResponse
+	47, // 86: crate.admin.v1.AdminService.GetUser:output_type -> crate.admin.v1.User
+	49, // 87: crate.admin.v1.AdminService.ListAuditEvents:output_type -> crate.admin.v1.ListAuditEventsResponse
+	68, // [68:88] is the sub-list for method output_type
+	48, // [48:68] is the sub-list for method input_type
+	48, // [48:48] is the sub-list for extension type_name
+	48, // [48:48] is the sub-list for extension extendee
+	0,  // [0:48] is the sub-list for field type_name
 }
 
 func init() { file_crate_admin_v1_admin_proto_init() }
@@ -2691,7 +4015,7 @@ func file_crate_admin_v1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_crate_admin_v1_admin_proto_rawDesc), len(file_crate_admin_v1_admin_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   30,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

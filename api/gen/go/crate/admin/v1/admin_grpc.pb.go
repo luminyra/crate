@@ -21,6 +21,17 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	AdminService_GetOperator_FullMethodName     = "/crate.admin.v1.AdminService/GetOperator"
 	AdminService_ListApps_FullMethodName        = "/crate.admin.v1.AdminService/ListApps"
+	AdminService_GetApp_FullMethodName          = "/crate.admin.v1.AdminService/GetApp"
+	AdminService_CreateApp_FullMethodName       = "/crate.admin.v1.AdminService/CreateApp"
+	AdminService_UpdateApp_FullMethodName       = "/crate.admin.v1.AdminService/UpdateApp"
+	AdminService_SetWardKey_FullMethodName      = "/crate.admin.v1.AdminService/SetWardKey"
+	AdminService_DeleteApp_FullMethodName       = "/crate.admin.v1.AdminService/DeleteApp"
+	AdminService_ListAppKeys_FullMethodName     = "/crate.admin.v1.AdminService/ListAppKeys"
+	AdminService_CreateAppKey_FullMethodName    = "/crate.admin.v1.AdminService/CreateAppKey"
+	AdminService_RevokeAppKey_FullMethodName    = "/crate.admin.v1.AdminService/RevokeAppKey"
+	AdminService_GetWebhook_FullMethodName      = "/crate.admin.v1.AdminService/GetWebhook"
+	AdminService_SaveWebhook_FullMethodName     = "/crate.admin.v1.AdminService/SaveWebhook"
+	AdminService_DeleteWebhook_FullMethodName   = "/crate.admin.v1.AdminService/DeleteWebhook"
 	AdminService_GetOverview_FullMethodName     = "/crate.admin.v1.AdminService/GetOverview"
 	AdminService_ListFiles_FullMethodName       = "/crate.admin.v1.AdminService/ListFiles"
 	AdminService_GetFile_FullMethodName         = "/crate.admin.v1.AdminService/GetFile"
@@ -38,16 +49,60 @@ const (
 // It is served only when console.app names a ward app. Call it with
 // Authorization: Bearer <the operator's access token of that app>; an app's
 // keys, its users' tokens and machines' tokens do not work here. An operator
-// with one of console.viewer_roles may read what crate knows of files; one
-// with one of console.admin_roles may also open files and delete them, each
-// of which is recorded in the audit log, in the transaction of a change and
-// before an address is given out.
+// with one of console.viewer_roles may read what crate knows of files and how
+// the apps are set up. One with one of console.admin_roles may also open files
+// and delete them, and one with one of console.settings_roles may also change
+// which apps crate serves and how, and make keys for their backends. Neither of
+// the two includes the other. Each such act is recorded in the audit log, in
+// the transaction of a change and before an address is given out.
 type AdminServiceClient interface {
 	// GetOperator returns who is calling and what they may do.
 	GetOperator(ctx context.Context, in *GetOperatorRequest, opts ...grpc.CallOption) (*Operator, error)
-	// ListApps lists the apps of crate's configuration, all of them, with their
-	// purposes and limits, without secrets.
+	// ListApps lists the apps that crate serves, those that are turned off among
+	// them, with their purposes and limits, without secrets.
 	ListApps(ctx context.Context, in *ListAppsRequest, opts ...grpc.CallOption) (*ListAppsResponse, error)
+	// GetApp returns the settings of an app. Of its key at ward it tells only how
+	// it ends.
+	GetApp(ctx context.Context, in *GetAppRequest, opts ...grpc.CallOption) (*AppSettings, error)
+	// CreateApp adds an app of ward to those that crate serves, once ward says that
+	// it has it. It starts without purposes and a webhook, and with a daily limit
+	// of 300 uploads and 1 GiB. Needs one of console.settings_roles.
+	CreateApp(ctx context.Context, in *CreateAppRequest, opts ...grpc.CallOption) (*AppSettings, error)
+	// UpdateApp replaces the purposes and limits of an app, which hold for every
+	// replica within about a second. What is there of a purpose that changes stays
+	// as it is: its files can still be downloaded, also when it no longer takes
+	// their type or size, or uses another bucket. A purpose that has files can be
+	// closed, but neither removed nor renamed: CRATE_PURPOSE_IN_USE. Needs one of
+	// console.settings_roles.
+	UpdateApp(ctx context.Context, in *UpdateAppRequest, opts ...grpc.CallOption) (*AppSettings, error)
+	// SetWardKey sets the app's secret key at ward, with which "crate user delete"
+	// asks who was deleted, once ward says that it is one of the app's. An empty
+	// one removes it. Needs one of console.settings_roles.
+	SetWardKey(ctx context.Context, in *SetWardKeyRequest, opts ...grpc.CallOption) (*AppSettings, error)
+	// DeleteApp deletes an app that nobody has ever uploaded to, with its keys and
+	// webhook. Any other fails with CRATE_APP_IN_USE, and can be turned off.
+	// Needs one of console.settings_roles.
+	DeleteApp(ctx context.Context, in *DeleteAppRequest, opts ...grpc.CallOption) (*DeleteAppResponse, error)
+	// ListAppKeys lists the keys of an app's backends, without the keys
+	// themselves.
+	ListAppKeys(ctx context.Context, in *ListAppKeysRequest, opts ...grpc.CallOption) (*ListAppKeysResponse, error)
+	// CreateAppKey makes a key for the app's backends. The answer has the key,
+	// which is shown this once. Needs one of console.settings_roles.
+	CreateAppKey(ctx context.Context, in *CreateAppKeyRequest, opts ...grpc.CallOption) (*CreateAppKeyResponse, error)
+	// RevokeAppKey deletes a key, which stops working within about a second.
+	// Needs one of console.settings_roles.
+	RevokeAppKey(ctx context.Context, in *RevokeAppKeyRequest, opts ...grpc.CallOption) (*RevokeAppKeyResponse, error)
+	// GetWebhook returns where the events of an app go. Of its secrets it tells
+	// only which there are, and how they end. The revision is 0 when it is not
+	// set up.
+	GetWebhook(ctx context.Context, in *GetWebhookRequest, opts ...grpc.CallOption) (*WebhookSettings, error)
+	// SaveWebhook sets up the webhook of an app or replaces its settings. An
+	// address in an internal network fails with CRATE_INTERNAL_ADDRESS, unless
+	// webhooks.allow_networks lists it. Needs one of console.settings_roles.
+	SaveWebhook(ctx context.Context, in *SaveWebhookRequest, opts ...grpc.CallOption) (*WebhookSettings, error)
+	// DeleteWebhook deletes the webhook of an app. What waits to be sent to it is
+	// dropped. Needs one of console.settings_roles.
+	DeleteWebhook(ctx context.Context, in *DeleteWebhookRequest, opts ...grpc.CallOption) (*DeleteWebhookResponse, error)
 	// GetOverview returns what the files of each app and purpose hold, and the
 	// uploads of the last 30 days. It reads counters that crate keeps, not the
 	// files.
@@ -94,6 +149,116 @@ func (c *adminServiceClient) ListApps(ctx context.Context, in *ListAppsRequest, 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListAppsResponse)
 	err := c.cc.Invoke(ctx, AdminService_ListApps_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) GetApp(ctx context.Context, in *GetAppRequest, opts ...grpc.CallOption) (*AppSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AppSettings)
+	err := c.cc.Invoke(ctx, AdminService_GetApp_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) CreateApp(ctx context.Context, in *CreateAppRequest, opts ...grpc.CallOption) (*AppSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AppSettings)
+	err := c.cc.Invoke(ctx, AdminService_CreateApp_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) UpdateApp(ctx context.Context, in *UpdateAppRequest, opts ...grpc.CallOption) (*AppSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AppSettings)
+	err := c.cc.Invoke(ctx, AdminService_UpdateApp_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) SetWardKey(ctx context.Context, in *SetWardKeyRequest, opts ...grpc.CallOption) (*AppSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AppSettings)
+	err := c.cc.Invoke(ctx, AdminService_SetWardKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) DeleteApp(ctx context.Context, in *DeleteAppRequest, opts ...grpc.CallOption) (*DeleteAppResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteAppResponse)
+	err := c.cc.Invoke(ctx, AdminService_DeleteApp_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) ListAppKeys(ctx context.Context, in *ListAppKeysRequest, opts ...grpc.CallOption) (*ListAppKeysResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAppKeysResponse)
+	err := c.cc.Invoke(ctx, AdminService_ListAppKeys_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) CreateAppKey(ctx context.Context, in *CreateAppKeyRequest, opts ...grpc.CallOption) (*CreateAppKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateAppKeyResponse)
+	err := c.cc.Invoke(ctx, AdminService_CreateAppKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) RevokeAppKey(ctx context.Context, in *RevokeAppKeyRequest, opts ...grpc.CallOption) (*RevokeAppKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RevokeAppKeyResponse)
+	err := c.cc.Invoke(ctx, AdminService_RevokeAppKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) GetWebhook(ctx context.Context, in *GetWebhookRequest, opts ...grpc.CallOption) (*WebhookSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WebhookSettings)
+	err := c.cc.Invoke(ctx, AdminService_GetWebhook_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) SaveWebhook(ctx context.Context, in *SaveWebhookRequest, opts ...grpc.CallOption) (*WebhookSettings, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WebhookSettings)
+	err := c.cc.Invoke(ctx, AdminService_SaveWebhook_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) DeleteWebhook(ctx context.Context, in *DeleteWebhookRequest, opts ...grpc.CallOption) (*DeleteWebhookResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteWebhookResponse)
+	err := c.cc.Invoke(ctx, AdminService_DeleteWebhook_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -178,16 +343,60 @@ func (c *adminServiceClient) ListAuditEvents(ctx context.Context, in *ListAuditE
 // It is served only when console.app names a ward app. Call it with
 // Authorization: Bearer <the operator's access token of that app>; an app's
 // keys, its users' tokens and machines' tokens do not work here. An operator
-// with one of console.viewer_roles may read what crate knows of files; one
-// with one of console.admin_roles may also open files and delete them, each
-// of which is recorded in the audit log, in the transaction of a change and
-// before an address is given out.
+// with one of console.viewer_roles may read what crate knows of files and how
+// the apps are set up. One with one of console.admin_roles may also open files
+// and delete them, and one with one of console.settings_roles may also change
+// which apps crate serves and how, and make keys for their backends. Neither of
+// the two includes the other. Each such act is recorded in the audit log, in
+// the transaction of a change and before an address is given out.
 type AdminServiceServer interface {
 	// GetOperator returns who is calling and what they may do.
 	GetOperator(context.Context, *GetOperatorRequest) (*Operator, error)
-	// ListApps lists the apps of crate's configuration, all of them, with their
-	// purposes and limits, without secrets.
+	// ListApps lists the apps that crate serves, those that are turned off among
+	// them, with their purposes and limits, without secrets.
 	ListApps(context.Context, *ListAppsRequest) (*ListAppsResponse, error)
+	// GetApp returns the settings of an app. Of its key at ward it tells only how
+	// it ends.
+	GetApp(context.Context, *GetAppRequest) (*AppSettings, error)
+	// CreateApp adds an app of ward to those that crate serves, once ward says that
+	// it has it. It starts without purposes and a webhook, and with a daily limit
+	// of 300 uploads and 1 GiB. Needs one of console.settings_roles.
+	CreateApp(context.Context, *CreateAppRequest) (*AppSettings, error)
+	// UpdateApp replaces the purposes and limits of an app, which hold for every
+	// replica within about a second. What is there of a purpose that changes stays
+	// as it is: its files can still be downloaded, also when it no longer takes
+	// their type or size, or uses another bucket. A purpose that has files can be
+	// closed, but neither removed nor renamed: CRATE_PURPOSE_IN_USE. Needs one of
+	// console.settings_roles.
+	UpdateApp(context.Context, *UpdateAppRequest) (*AppSettings, error)
+	// SetWardKey sets the app's secret key at ward, with which "crate user delete"
+	// asks who was deleted, once ward says that it is one of the app's. An empty
+	// one removes it. Needs one of console.settings_roles.
+	SetWardKey(context.Context, *SetWardKeyRequest) (*AppSettings, error)
+	// DeleteApp deletes an app that nobody has ever uploaded to, with its keys and
+	// webhook. Any other fails with CRATE_APP_IN_USE, and can be turned off.
+	// Needs one of console.settings_roles.
+	DeleteApp(context.Context, *DeleteAppRequest) (*DeleteAppResponse, error)
+	// ListAppKeys lists the keys of an app's backends, without the keys
+	// themselves.
+	ListAppKeys(context.Context, *ListAppKeysRequest) (*ListAppKeysResponse, error)
+	// CreateAppKey makes a key for the app's backends. The answer has the key,
+	// which is shown this once. Needs one of console.settings_roles.
+	CreateAppKey(context.Context, *CreateAppKeyRequest) (*CreateAppKeyResponse, error)
+	// RevokeAppKey deletes a key, which stops working within about a second.
+	// Needs one of console.settings_roles.
+	RevokeAppKey(context.Context, *RevokeAppKeyRequest) (*RevokeAppKeyResponse, error)
+	// GetWebhook returns where the events of an app go. Of its secrets it tells
+	// only which there are, and how they end. The revision is 0 when it is not
+	// set up.
+	GetWebhook(context.Context, *GetWebhookRequest) (*WebhookSettings, error)
+	// SaveWebhook sets up the webhook of an app or replaces its settings. An
+	// address in an internal network fails with CRATE_INTERNAL_ADDRESS, unless
+	// webhooks.allow_networks lists it. Needs one of console.settings_roles.
+	SaveWebhook(context.Context, *SaveWebhookRequest) (*WebhookSettings, error)
+	// DeleteWebhook deletes the webhook of an app. What waits to be sent to it is
+	// dropped. Needs one of console.settings_roles.
+	DeleteWebhook(context.Context, *DeleteWebhookRequest) (*DeleteWebhookResponse, error)
 	// GetOverview returns what the files of each app and purpose hold, and the
 	// uploads of the last 30 days. It reads counters that crate keeps, not the
 	// files.
@@ -225,6 +434,39 @@ func (UnimplementedAdminServiceServer) GetOperator(context.Context, *GetOperator
 }
 func (UnimplementedAdminServiceServer) ListApps(context.Context, *ListAppsRequest) (*ListAppsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListApps not implemented")
+}
+func (UnimplementedAdminServiceServer) GetApp(context.Context, *GetAppRequest) (*AppSettings, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetApp not implemented")
+}
+func (UnimplementedAdminServiceServer) CreateApp(context.Context, *CreateAppRequest) (*AppSettings, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateApp not implemented")
+}
+func (UnimplementedAdminServiceServer) UpdateApp(context.Context, *UpdateAppRequest) (*AppSettings, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateApp not implemented")
+}
+func (UnimplementedAdminServiceServer) SetWardKey(context.Context, *SetWardKeyRequest) (*AppSettings, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetWardKey not implemented")
+}
+func (UnimplementedAdminServiceServer) DeleteApp(context.Context, *DeleteAppRequest) (*DeleteAppResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteApp not implemented")
+}
+func (UnimplementedAdminServiceServer) ListAppKeys(context.Context, *ListAppKeysRequest) (*ListAppKeysResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListAppKeys not implemented")
+}
+func (UnimplementedAdminServiceServer) CreateAppKey(context.Context, *CreateAppKeyRequest) (*CreateAppKeyResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateAppKey not implemented")
+}
+func (UnimplementedAdminServiceServer) RevokeAppKey(context.Context, *RevokeAppKeyRequest) (*RevokeAppKeyResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RevokeAppKey not implemented")
+}
+func (UnimplementedAdminServiceServer) GetWebhook(context.Context, *GetWebhookRequest) (*WebhookSettings, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetWebhook not implemented")
+}
+func (UnimplementedAdminServiceServer) SaveWebhook(context.Context, *SaveWebhookRequest) (*WebhookSettings, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SaveWebhook not implemented")
+}
+func (UnimplementedAdminServiceServer) DeleteWebhook(context.Context, *DeleteWebhookRequest) (*DeleteWebhookResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteWebhook not implemented")
 }
 func (UnimplementedAdminServiceServer) GetOverview(context.Context, *GetOverviewRequest) (*Overview, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetOverview not implemented")
@@ -300,6 +542,204 @@ func _AdminService_ListApps_Handler(srv interface{}, ctx context.Context, dec fu
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AdminServiceServer).ListApps(ctx, req.(*ListAppsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_GetApp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAppRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).GetApp(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_GetApp_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).GetApp(ctx, req.(*GetAppRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_CreateApp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAppRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).CreateApp(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_CreateApp_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).CreateApp(ctx, req.(*CreateAppRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_UpdateApp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateAppRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).UpdateApp(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_UpdateApp_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).UpdateApp(ctx, req.(*UpdateAppRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_SetWardKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetWardKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).SetWardKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_SetWardKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).SetWardKey(ctx, req.(*SetWardKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_DeleteApp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteAppRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).DeleteApp(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_DeleteApp_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).DeleteApp(ctx, req.(*DeleteAppRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_ListAppKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAppKeysRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ListAppKeys(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ListAppKeys_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ListAppKeys(ctx, req.(*ListAppKeysRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_CreateAppKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAppKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).CreateAppKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_CreateAppKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).CreateAppKey(ctx, req.(*CreateAppKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_RevokeAppKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeAppKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).RevokeAppKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_RevokeAppKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).RevokeAppKey(ctx, req.(*RevokeAppKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_GetWebhook_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetWebhookRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).GetWebhook(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_GetWebhook_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).GetWebhook(ctx, req.(*GetWebhookRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_SaveWebhook_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveWebhookRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).SaveWebhook(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_SaveWebhook_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).SaveWebhook(ctx, req.(*SaveWebhookRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_DeleteWebhook_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteWebhookRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).DeleteWebhook(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_DeleteWebhook_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).DeleteWebhook(ctx, req.(*DeleteWebhookRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -444,6 +884,50 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListApps",
 			Handler:    _AdminService_ListApps_Handler,
+		},
+		{
+			MethodName: "GetApp",
+			Handler:    _AdminService_GetApp_Handler,
+		},
+		{
+			MethodName: "CreateApp",
+			Handler:    _AdminService_CreateApp_Handler,
+		},
+		{
+			MethodName: "UpdateApp",
+			Handler:    _AdminService_UpdateApp_Handler,
+		},
+		{
+			MethodName: "SetWardKey",
+			Handler:    _AdminService_SetWardKey_Handler,
+		},
+		{
+			MethodName: "DeleteApp",
+			Handler:    _AdminService_DeleteApp_Handler,
+		},
+		{
+			MethodName: "ListAppKeys",
+			Handler:    _AdminService_ListAppKeys_Handler,
+		},
+		{
+			MethodName: "CreateAppKey",
+			Handler:    _AdminService_CreateAppKey_Handler,
+		},
+		{
+			MethodName: "RevokeAppKey",
+			Handler:    _AdminService_RevokeAppKey_Handler,
+		},
+		{
+			MethodName: "GetWebhook",
+			Handler:    _AdminService_GetWebhook_Handler,
+		},
+		{
+			MethodName: "SaveWebhook",
+			Handler:    _AdminService_SaveWebhook_Handler,
+		},
+		{
+			MethodName: "DeleteWebhook",
+			Handler:    _AdminService_DeleteWebhook_Handler,
 		},
 		{
 			MethodName: "GetOverview",

@@ -12,10 +12,12 @@ option go_package = "github.com/luminyra/crate/api/gen/go/crate/admin/v1;adminv1
 // It is served only when console.app names a ward app. Call it with
 // Authorization: Bearer <the operator's access token of that app>; an app's
 // keys, its users' tokens and machines' tokens do not work here. An operator
-// with one of console.viewer_roles may read what crate knows of files; one
-// with one of console.admin_roles may also open files and delete them, each
-// of which is recorded in the audit log, in the transaction of a change and
-// before an address is given out.
+// with one of console.viewer_roles may read what crate knows of files and how
+// the apps are set up. One with one of console.admin_roles may also open files
+// and delete them, and one with one of console.settings_roles may also change
+// which apps crate serves and how, and make keys for their backends. Neither of
+// the two includes the other. Each such act is recorded in the audit log, in
+// the transaction of a change and before an address is given out.
 service AdminService {
   // GetOperator returns who is calling and what they may do.
   rpc GetOperator(GetOperatorRequest) returns (Operator) {
@@ -23,10 +25,111 @@ service AdminService {
     option (trans.v1.access) = {};
   }
 
-  // ListApps lists the apps of crate's configuration, all of them, with their
-  // purposes and limits, without secrets.
+  // ListApps lists the apps that crate serves, those that are turned off among
+  // them, with their purposes and limits, without secrets.
   rpc ListApps(ListAppsRequest) returns (ListAppsResponse) {
     option (google.api.http) = {get: "/v1/admin/apps"};
+    option (trans.v1.access) = {};
+  }
+
+  // GetApp returns the settings of an app. Of its key at ward it tells only how
+  // it ends.
+  rpc GetApp(GetAppRequest) returns (AppSettings) {
+    option (google.api.http) = {get: "/v1/admin/apps/{app_id}"};
+    option (trans.v1.access) = {};
+  }
+
+  // CreateApp adds an app of ward to those that crate serves, once ward says that
+  // it has it. It starts without purposes and a webhook, and with a daily limit
+  // of 300 uploads and 1 GiB. Needs one of console.settings_roles.
+  rpc CreateApp(CreateAppRequest) returns (AppSettings) {
+    option (google.api.http) = {
+      post: "/v1/admin/apps"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // UpdateApp replaces the purposes and limits of an app, which hold for every
+  // replica within about a second. What is there of a purpose that changes stays
+  // as it is: its files can still be downloaded, also when it no longer takes
+  // their type or size, or uses another bucket. A purpose that has files can be
+  // closed, but neither removed nor renamed: CRATE_PURPOSE_IN_USE. Needs one of
+  // console.settings_roles.
+  rpc UpdateApp(UpdateAppRequest) returns (AppSettings) {
+    option (google.api.http) = {
+      put: "/v1/admin/apps/{app_id}"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // SetWardKey sets the app's secret key at ward, with which "crate user delete"
+  // asks who was deleted, once ward says that it is one of the app's. An empty
+  // one removes it. Needs one of console.settings_roles.
+  rpc SetWardKey(SetWardKeyRequest) returns (AppSettings) {
+    option (google.api.http) = {
+      post: "/v1/admin/apps/{app_id}:setWardKey"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // DeleteApp deletes an app that nobody has ever uploaded to, with its keys and
+  // webhook. Any other fails with CRATE_APP_IN_USE, and can be turned off.
+  // Needs one of console.settings_roles.
+  rpc DeleteApp(DeleteAppRequest) returns (DeleteAppResponse) {
+    option (google.api.http) = {delete: "/v1/admin/apps/{app_id}"};
+    option (trans.v1.access) = {};
+  }
+
+  // ListAppKeys lists the keys of an app's backends, without the keys
+  // themselves.
+  rpc ListAppKeys(ListAppKeysRequest) returns (ListAppKeysResponse) {
+    option (google.api.http) = {get: "/v1/admin/apps/{app_id}/keys"};
+    option (trans.v1.access) = {};
+  }
+
+  // CreateAppKey makes a key for the app's backends. The answer has the key,
+  // which is shown this once. Needs one of console.settings_roles.
+  rpc CreateAppKey(CreateAppKeyRequest) returns (CreateAppKeyResponse) {
+    option (google.api.http) = {
+      post: "/v1/admin/apps/{app_id}/keys"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // RevokeAppKey deletes a key, which stops working within about a second.
+  // Needs one of console.settings_roles.
+  rpc RevokeAppKey(RevokeAppKeyRequest) returns (RevokeAppKeyResponse) {
+    option (google.api.http) = {delete: "/v1/admin/apps/{app_id}/keys/{key_id}"};
+    option (trans.v1.access) = {};
+  }
+
+  // GetWebhook returns where the events of an app go. Of its secrets it tells
+  // only which there are, and how they end. The revision is 0 when it is not
+  // set up.
+  rpc GetWebhook(GetWebhookRequest) returns (WebhookSettings) {
+    option (google.api.http) = {get: "/v1/admin/apps/{app_id}/webhook"};
+    option (trans.v1.access) = {};
+  }
+
+  // SaveWebhook sets up the webhook of an app or replaces its settings. An
+  // address in an internal network fails with CRATE_INTERNAL_ADDRESS, unless
+  // webhooks.allow_networks lists it. Needs one of console.settings_roles.
+  rpc SaveWebhook(SaveWebhookRequest) returns (WebhookSettings) {
+    option (google.api.http) = {
+      put: "/v1/admin/apps/{app_id}/webhook"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // DeleteWebhook deletes the webhook of an app. What waits to be sent to it is
+  // dropped. Needs one of console.settings_roles.
+  rpc DeleteWebhook(DeleteWebhookRequest) returns (DeleteWebhookResponse) {
+    option (google.api.http) = {delete: "/v1/admin/apps/{app_id}/webhook"};
     option (trans.v1.access) = {};
   }
 
@@ -97,19 +200,27 @@ message Operator {
   string name = 2;
   // Whether they may open and delete files.
   bool admin = 3;
+  // Whether they may change the settings of apps, and make and revoke keys.
+  bool settings = 4;
 }
 
 message ListAppsRequest {}
 
 message ListAppsResponse {
-  // In the order of the configuration.
+  // By ID.
   repeated App apps = 1;
+  // The buckets that a purpose may use, which crate's configuration lists. The
+  // first is that of the purposes that name none.
+  repeated string buckets = 2;
+  // Whether crate's configuration has an imgproxy, without which purposes can
+  // have no variants.
+  bool variants_available = 3;
 }
 
-// App is one of the apps that crate serves, as it is configured.
+// App is one of the apps that crate serves, with the settings that are in use.
 message App {
   string app_id = 1;
-  // What the configuration calls it; its ID when that says nothing.
+  // What ward calls it; its ID while ward does not say.
   string name = 2;
   repeated Purpose purposes = 3;
   // What each user and machine may upload in a day, which starts at midnight
@@ -117,7 +228,152 @@ message App {
   Limits limits = 4;
   // The host of the webhook that gets the app's events, when one is enabled.
   string webhook_host = 5;
+  // The app's icon at ward, a PNG image 128 pixels wide, or empty.
+  string icon_url = 6;
+  // Whether its backends and users may call. What there is of an app that is
+  // turned off stays.
+  bool enabled = 7;
+  // Why its settings cannot be used as they are stored, empty when they can.
+  // Saving them again repairs them.
+  string problem = 8;
+  // With a problem, whether crate has none from before to go on with either,
+  // and does not serve the app.
+  bool stopped = 9;
 }
+
+// AppSettings is how crate serves an app. With a problem, they are those that
+// are in use in place of the stored ones.
+message AppSettings {
+  App app = 1;
+  // Grows with each change, and also when the app is deleted and added again.
+  // Give it to UpdateApp.
+  int64 revision = 2;
+  // The end of the app's secret key at ward, empty without one.
+  string ward_key_hint = 3;
+  // Why that key cannot be used, empty when it can.
+  string ward_key_problem = 4;
+  google.protobuf.Timestamp create_time = 5;
+  google.protobuf.Timestamp update_time = 6;
+}
+
+message GetAppRequest {
+  string app_id = 1;
+}
+
+message CreateAppRequest {
+  // The app's ID at ward, the aud of its access tokens. It is part of the path
+  // of the app's files in the storage.
+  string app_id = 1;
+}
+
+message UpdateAppRequest {
+  string app_id = 1;
+  // The revision that was read. CRATE_SETTINGS_CHANGED when somebody changed
+  // the app since.
+  int64 revision = 2;
+  // An app that is turned off refuses its backends and users, and its webhook
+  // gets nothing. Its files stay, and go with those who uploaded them.
+  bool enabled = 3;
+  // All of them, up to 50.
+  repeated Purpose purposes = 4;
+  Limits limits = 5;
+}
+
+message SetWardKeyRequest {
+  string app_id = 1;
+  // One of the app's secret keys at ward. An rk_ key, which only reads, is
+  // enough. Empty removes the one there is.
+  string key = 2;
+}
+
+message DeleteAppRequest {
+  string app_id = 1;
+}
+
+message DeleteAppResponse {}
+
+message ListAppKeysRequest {
+  string app_id = 1;
+}
+
+message ListAppKeysResponse {
+  // The oldest first.
+  repeated AppKey keys = 1;
+}
+
+// AppKey is what crate knows of a key of an app's backends.
+message AppKey {
+  string key_id = 1;
+  string name = 2;
+  // The end of the key.
+  string hint = 3;
+  google.protobuf.Timestamp create_time = 4;
+  // The ward user ID of who made it, or import.
+  string created_by = 5;
+}
+
+message CreateAppKeyRequest {
+  string app_id = 1;
+  // Such as what uses it.
+  string name = 2;
+}
+
+message CreateAppKeyResponse {
+  AppKey key = 1;
+  // The key itself.
+  string secret = 2;
+}
+
+message RevokeAppKeyRequest {
+  string app_id = 1;
+  string key_id = 2;
+}
+
+message RevokeAppKeyResponse {}
+
+message GetWebhookRequest {
+  string app_id = 1;
+}
+
+// WebhookSettings is where the events of an app go. Its settings are events, the
+// types that it takes with commas between them, such as "file.deleted", or all without it; and its secrets url, secret, a whsec_ secret
+// that signs the requests, and previous_secret, which signs them too while the
+// receiver moves from it.
+message WebhookSettings {
+  bool enabled = 1;
+  // Grows with each change, and also when the webhook is deleted and set up
+  // again. Give it to SaveWebhook.
+  int64 revision = 2;
+  map<string, string> settings = 3;
+  // The secrets that are set, by name, each with what may be shown of it: how
+  // it ends, and of a URL the host.
+  map<string, string> secret_hints = 4;
+  // Why the stored settings are not in use, empty when they are. Those from
+  // before are in use, or, without any, the events wait.
+  string problem = 5;
+  google.protobuf.Timestamp update_time = 6;
+}
+
+message SaveWebhookRequest {
+  string app_id = 1;
+  // The revision that was read. CRATE_SETTINGS_CHANGED when somebody changed
+  // the webhook since.
+  int64 revision = 2;
+  // One that is turned off gets nothing. Its settings stay.
+  bool enabled = 3;
+  // All settings that are no secret. Those left out are not set.
+  map<string, string> settings = 4;
+  // The secrets that are new.
+  map<string, string> secrets = 5;
+  // The names of the secrets that stay as they are; any other is dropped.
+  repeated string keep_secrets = 6;
+}
+
+message DeleteWebhookRequest {
+  string app_id = 1;
+}
+
+message DeleteWebhookResponse {}
 
 message Limits {
   int64 daily_uploads = 1;
@@ -133,12 +389,18 @@ message Purpose {
   Downloads downloads = 3;
   // The content types taken, by name.
   repeated TypeLimit types = 4;
-  // How long after its completion a file is deleted; zero is never.
+  // How long after its completion a file is deleted; zero is never. A change
+  // holds for files completed from then on.
   int64 retention_seconds = 5;
   // Whether files stay when ward deletes who uploaded them.
   bool keep_deleted = 6;
-  // The smaller versions of its images, by name.
+  // The smaller versions of its images, up to 10.
   repeated Variant variants = 7;
+  // The bucket that its files go to, one of ListAppsResponse.buckets; empty is
+  // the first of them. Files stay in the bucket that they were uploaded to.
+  string bucket = 8;
+  // Whether it takes no more files. Those that it has can be downloaded.
+  bool closed = 9;
 }
 
 // Downloads says who, besides its uploader and the app's backend, may get
@@ -177,7 +439,7 @@ message GetOverviewRequest {
 }
 
 message Overview {
-  // What completed files hold now, in the order of the configuration.
+  // What completed files hold now, by the ID of the app.
   repeated AppUsage apps = 1;
   // The uploads of the last 30 days, today included, the oldest day first.
   // Days without uploads are there, with zeros.
@@ -191,7 +453,7 @@ message AppUsage {
   string app_id = 1;
   int64 files = 2;
   int64 bytes = 3;
-  // Those of the configuration, and any other that files were uploaded for.
+  // Those that the app has, and any other that files were uploaded for.
   repeated PurposeUsage purposes = 4;
 }
 
@@ -199,7 +461,7 @@ message PurposeUsage {
   string purpose = 1;
   int64 files = 2;
   int64 bytes = 3;
-  // Whether the configuration still has it.
+  // Whether the app still has it.
   bool configured = 4;
 }
 
@@ -243,7 +505,7 @@ message ListFilesRequest {
   string app_id = 1;
   // A whole user or machine ID, or "backend" for the app's own files.
   string uploader = 2;
-  // A whole name, also of a purpose that is no longer configured.
+  // A whole name, also of a purpose that the app no longer has.
   string purpose = 3;
   // The part of the content type before the slash, such as image.
   string type_family = 4;
@@ -319,13 +581,15 @@ message FileDetail {
   google.protobuf.Timestamp upload_until = 7;
   // Who may download it now, by its purpose.
   Downloads downloads = 8;
-  // Whether the configuration still has its purpose. Files of one that it has
-  // not are for their uploader and the backend alone.
+  // Whether the app still has its purpose. Files of one that it has not are for
+  // their uploader and the backend alone.
   bool purpose_configured = 9;
   // The variants that it has, when it is an image.
   repeated Variant variants = 10;
   // Whether ward deleted who uploaded it.
   bool uploader_deleted = 11;
+  // The bucket that holds it.
+  string bucket = 12;
 }
 
 message OpenFileRequest {
@@ -389,7 +653,7 @@ message ListAuditEventsRequest {
   string app_id = 3;
   // The ward user ID of the operator.
   string actor_id = 4;
-  // file.open or file.delete.
+  // One of those of AuditEvent.
   string action = 5;
   // The key of a file.
   string resource_id = 6;
@@ -408,21 +672,23 @@ message AuditEvent {
   string id = 1;
   string app_id = 2;
   google.protobuf.Timestamp time = 3;
-  // user, for an operator.
+  // user for an operator, system for "crate import".
   string actor_kind = 4;
   // The operator's ward user ID.
   string actor_id = 5;
-  // file.open or file.delete.
+  // file.open, file.delete, app.create, app.update, app.ward_key, app.delete,
+  // key.create, key.revoke, webhook.save or webhook.delete.
   string action = 6;
-  // file.
+  // file, app, key or webhook.
   string resource_type = 7;
-  // The key of the file.
+  // The key of the file, or the ID of the app or the key.
   string resource_id = 8;
   // success.
   string outcome = 9;
   // Why, in the operator's words.
   string reason = 10;
-  // What the file was: its uploader, purpose, content_type, size and state.
+  // What the file was: its uploader, purpose, content_type, size and state. Of
+  // a change of settings, fields: the names of what was changed, and no value.
   map<string, string> attributes = 11;
   string client_ip = 12;
 }
