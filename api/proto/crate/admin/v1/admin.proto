@@ -1,0 +1,428 @@
+syntax = "proto3";
+
+package crate.admin.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+import "trans/v1/access.proto";
+
+option go_package = "github.com/luminyra/crate/api/gen/go/crate/admin/v1;adminv1";
+
+// AdminService is the API of a web console for the people who operate crate.
+// It is served only when console.app names a ward app. Call it with
+// Authorization: Bearer <the operator's access token of that app>; an app's
+// keys, its users' tokens and machines' tokens do not work here. An operator
+// with one of console.viewer_roles may read what crate knows of files; one
+// with one of console.admin_roles may also open files and delete them, each
+// of which is recorded in the audit log, in the transaction of a change and
+// before an address is given out.
+service AdminService {
+  // GetOperator returns who is calling and what they may do.
+  rpc GetOperator(GetOperatorRequest) returns (Operator) {
+    option (google.api.http) = {get: "/v1/admin/operator"};
+    option (trans.v1.access) = {};
+  }
+
+  // ListApps lists the apps of crate's configuration, all of them, with their
+  // purposes and limits, without secrets.
+  rpc ListApps(ListAppsRequest) returns (ListAppsResponse) {
+    option (google.api.http) = {get: "/v1/admin/apps"};
+    option (trans.v1.access) = {};
+  }
+
+  // GetOverview returns what the files of each app and purpose hold, and the
+  // uploads of the last 30 days. It reads counters that crate keeps, not the
+  // files.
+  rpc GetOverview(GetOverviewRequest) returns (Overview) {
+    option (google.api.http) = {get: "/v1/admin/overview"};
+    option (trans.v1.access) = {};
+  }
+
+  // ListFiles lists an app's files in every state, the last created first.
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse) {
+    option (google.api.http) = {get: "/v1/admin/apps/{app_id}/files"};
+    option (trans.v1.access) = {};
+  }
+
+  // GetFile returns everything that crate knows of a file.
+  rpc GetFile(GetFileRequest) returns (FileDetail) {
+    option (google.api.http) = {get: "/v1/admin/apps/{app_id}/files/{key=*/*}"};
+    option (trans.v1.access) = {};
+  }
+
+  // OpenFile returns addresses of a completed file and its variants that work
+  // for a few minutes. It needs an admin role, and the audit log records who
+  // asked for which file.
+  rpc OpenFile(OpenFileRequest) returns (OpenFileResponse) {
+    option (google.api.http) = {
+      post: "/v1/admin/apps/{app_id}/files/{key=*/*}:open"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // DeleteFile deletes a file, completed or not, as the app's backend can. The
+  // app hears of a completed one with the reason "operator". It needs an admin
+  // role. Deleting a file that is deleted already changes nothing.
+  rpc DeleteFile(DeleteFileRequest) returns (DeleteFileResponse) {
+    option (google.api.http) = {
+      post: "/v1/admin/apps/{app_id}/files/{key=*/*}:delete"
+      body: "*"
+    };
+    option (trans.v1.access) = {};
+  }
+
+  // GetUser returns what a user or machine of an app holds and has uploaded
+  // today. It is all zero for one who never uploaded. ListFiles with uploader
+  // lists their files.
+  rpc GetUser(GetUserRequest) returns (User) {
+    option (google.api.http) = {get: "/v1/admin/apps/{app_id}/users/{user_id}"};
+    option (trans.v1.access) = {};
+  }
+
+  // ListAuditEvents lists which operator did what, the newest first.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse) {
+    option (google.api.http) = {get: "/v1/admin/audit"};
+    option (trans.v1.access) = {};
+  }
+}
+
+message GetOperatorRequest {}
+
+// Operator is the person who signed in to the console.
+message Operator {
+  // Their ward user ID, which the audit log records.
+  string user_id = 1;
+  // Their username or email address, when the token carries one.
+  string name = 2;
+  // Whether they may open and delete files.
+  bool admin = 3;
+}
+
+message ListAppsRequest {}
+
+message ListAppsResponse {
+  // In the order of the configuration.
+  repeated App apps = 1;
+}
+
+// App is one of the apps that crate serves, as it is configured.
+message App {
+  string app_id = 1;
+  // What the configuration calls it; its ID when that says nothing.
+  string name = 2;
+  repeated Purpose purposes = 3;
+  // What each user and machine may upload in a day, which starts at midnight
+  // UTC. Backends have no limits.
+  Limits limits = 4;
+  // The host of the webhook that gets the app's events, when one is enabled.
+  string webhook_host = 5;
+}
+
+message Limits {
+  int64 daily_uploads = 1;
+  int64 daily_bytes = 2;
+}
+
+// Purpose is something an app takes files for.
+message Purpose {
+  string name = 1;
+  // Who may upload besides the app's backend: users, machines or both. Empty
+  // is nobody.
+  repeated string uploaders = 2;
+  Downloads downloads = 3;
+  // The content types taken, by name.
+  repeated TypeLimit types = 4;
+  // How long after its completion a file is deleted; zero is never.
+  int64 retention_seconds = 5;
+  // Whether files stay when ward deletes who uploaded them.
+  bool keep_deleted = 6;
+  // The smaller versions of its images, by name.
+  repeated Variant variants = 7;
+}
+
+// Downloads says who, besides its uploader and the app's backend, may get
+// the address of a file.
+enum Downloads {
+  DOWNLOADS_UNSPECIFIED = 0;
+  // Every signed-in caller of the app who holds the key.
+  DOWNLOADS_APP = 1;
+  // Nobody else.
+  DOWNLOADS_BACKEND = 2;
+}
+
+message TypeLimit {
+  string content_type = 1;
+  // The largest size of a file, in bytes.
+  int64 max_size = 2;
+}
+
+// Variant is a smaller version of an image.
+message Variant {
+  string name = 1;
+  // fill or fit.
+  string resize = 2;
+  // In pixels. For fit, one of them may be zero.
+  int32 width = 3;
+  int32 height = 4;
+  // webp, avif, jpg or png.
+  string format = 5;
+  // 1 to 100, or zero for imgproxy's own.
+  int32 quality = 6;
+}
+
+message GetOverviewRequest {
+  // Counts one app; empty is all.
+  string app_id = 1;
+}
+
+message Overview {
+  // What completed files hold now, in the order of the configuration.
+  repeated AppUsage apps = 1;
+  // The uploads of the last 30 days, today included, the oldest day first.
+  // Days without uploads are there, with zeros.
+  repeated UploadDay days = 2;
+  // The days added up; day is empty.
+  UploadDay total = 3;
+}
+
+// AppUsage is how much an app's completed files hold.
+message AppUsage {
+  string app_id = 1;
+  int64 files = 2;
+  int64 bytes = 3;
+  // Those of the configuration, and any other that files were uploaded for.
+  repeated PurposeUsage purposes = 4;
+}
+
+message PurposeUsage {
+  string purpose = 1;
+  int64 files = 2;
+  int64 bytes = 3;
+  // Whether the configuration still has it.
+  bool configured = 4;
+}
+
+// UploadDay is what became of the uploads that were allowed on a day. Each is
+// completed, abandoned or pending.
+message UploadDay {
+  // In UTC, as 2026-12-24.
+  string day = 1;
+  int64 uploads = 2;
+  int64 completed = 3;
+  // Never completed: the time for it passed, or the file was deleted before.
+  int64 abandoned = 4;
+  // Not completed yet.
+  int64 pending = 5;
+  // The size of the completed ones, also of those deleted since.
+  int64 completed_bytes = 6;
+}
+
+// FileState says where a file stands.
+enum FileState {
+  FILE_STATE_UNSPECIFIED = 0;
+  // The upload was allowed and is not completed.
+  FILE_STATE_PENDING = 1;
+  // The file is there and can be downloaded.
+  FILE_STATE_READY = 2;
+  // The file is gone for everybody. crate forgets it once it is removed from
+  // the storage and no address of its upload can work any more.
+  FILE_STATE_DELETED = 3;
+}
+
+// FileOrder is how files are listed.
+enum FileOrder {
+  // The last created first.
+  FILE_ORDER_UNSPECIFIED = 0;
+  FILE_ORDER_NEWEST = 1;
+  // The largest first. It does not go with uploader.
+  FILE_ORDER_LARGEST = 2;
+}
+
+message ListFilesRequest {
+  string app_id = 1;
+  // A whole user or machine ID, or "backend" for the app's own files.
+  string uploader = 2;
+  // A whole name, also of a purpose that is no longer configured.
+  string purpose = 3;
+  // The part of the content type before the slash, such as image.
+  string type_family = 4;
+  FileState state = 5;
+  // Created at or after since, and before until.
+  google.protobuf.Timestamp since = 6;
+  google.protobuf.Timestamp until = 7;
+  FileOrder order = 8;
+  // At most 200; zero is 50.
+  int32 page_size = 9;
+  // The next_page_token of the previous page of the same query.
+  string page_token = 10;
+}
+
+message ListFilesResponse {
+  // A page may hold fewer files than asked for, or none, before the last one:
+  // with several filters, crate looks at a bounded number of files at a time.
+  repeated File files = 1;
+  // Empty on the last page, and only there.
+  string next_page_token = 2;
+}
+
+// File is a file as a list shows it.
+message File {
+  string app_id = 1;
+  // Names the file within the app: <uploader>/<random>.
+  string key = 2;
+  // The ID of the user or machine that it belongs to, or "backend".
+  string uploader = 3;
+  UploaderKind uploader_kind = 4;
+  string purpose = 5;
+  // The file's name, when its uploader gave one.
+  string name = 6;
+  string content_type = 7;
+  // In bytes, as announced; what the storage holds once it is completed.
+  int64 size = 8;
+  FileState state = 9;
+  google.protobuf.Timestamp create_time = 10;
+  google.protobuf.Timestamp complete_time = 11;
+  // When crate deletes it by itself: the end of its retention, or, while it
+  // is pending, of the time to complete it.
+  google.protobuf.Timestamp expire_time = 12;
+  google.protobuf.Timestamp delete_time = 13;
+}
+
+// UploaderKind says what an uploader is.
+enum UploaderKind {
+  UPLOADER_KIND_UNSPECIFIED = 0;
+  UPLOADER_KIND_USER = 1;
+  UPLOADER_KIND_MACHINE = 2;
+  // The app itself.
+  UPLOADER_KIND_BACKEND = 3;
+}
+
+message GetFileRequest {
+  string app_id = 1;
+  string key = 2;
+}
+
+// FileDetail is everything that crate knows of a file.
+message FileDetail {
+  File file = 1;
+  // The Base64 SHA-256 that the storage checked, when the uploader gave one.
+  string sha256 = 2;
+  // Its name in the bucket.
+  string object = 3;
+  // How many parts it is sent in, and the size of each but the last.
+  int32 part_count = 4;
+  int64 part_size = 5;
+  // The storage's name of its multipart upload, once that was started.
+  string upload_id = 6;
+  // Until when the upload could be completed.
+  google.protobuf.Timestamp upload_until = 7;
+  // Who may download it now, by its purpose.
+  Downloads downloads = 8;
+  // Whether the configuration still has its purpose. Files of one that it has
+  // not are for their uploader and the backend alone.
+  bool purpose_configured = 9;
+  // The variants that it has, when it is an image.
+  repeated Variant variants = 10;
+  // Whether ward deleted who uploaded it.
+  bool uploader_deleted = 11;
+}
+
+message OpenFileRequest {
+  string app_id = 1;
+  string key = 2;
+  // Has a browser save the file under its name. Without it, a browser shows
+  // images, sounds, videos and PDFs.
+  bool attachment = 3;
+  // Optional: why, for the audit log, up to 500 characters.
+  string reason = 4;
+}
+
+message OpenFileResponse {
+  // Answers a GET until expire_time, to whoever holds it: do not keep it.
+  string url = 1;
+  google.protobuf.Timestamp expire_time = 2;
+  // The addresses of its variants by name, which expire at the same time.
+  map<string, string> variant_urls = 3;
+}
+
+message DeleteFileRequest {
+  string app_id = 1;
+  string key = 2;
+  // Why, for the audit log, up to 500 characters. Required.
+  string reason = 3;
+}
+
+message DeleteFileResponse {
+  // The deleted file.
+  File file = 1;
+}
+
+message GetUserRequest {
+  string app_id = 1;
+  // A user or machine ID, or "backend" for the app itself.
+  string user_id = 2;
+}
+
+// User is what crate knows of a user or machine of an app.
+message User {
+  string app_id = 1;
+  string user_id = 2;
+  UploaderKind kind = 3;
+  // What their completed files hold.
+  int64 files = 4;
+  int64 bytes = 5;
+  // What was allowed today, in UTC. It is not counted for the backend.
+  int64 today_uploads = 6;
+  int64 today_bytes = 7;
+  // What they may upload in a day. Absent for the backend.
+  Limits limits = 8;
+  // Whether ward deleted them, so that they upload no more.
+  bool deleted = 9;
+}
+
+message ListAuditEventsRequest {
+  // At most 100; zero is 50.
+  int32 page_size = 1;
+  // The next_page_token of the previous page of the same query.
+  string page_token = 2;
+  string app_id = 3;
+  // The ward user ID of the operator.
+  string actor_id = 4;
+  // file.open or file.delete.
+  string action = 5;
+  // The key of a file.
+  string resource_id = 6;
+  google.protobuf.Timestamp since = 7;
+  google.protobuf.Timestamp until = 8;
+}
+
+message ListAuditEventsResponse {
+  repeated AuditEvent events = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+}
+
+// AuditEvent is something that an operator did.
+message AuditEvent {
+  string id = 1;
+  string app_id = 2;
+  google.protobuf.Timestamp time = 3;
+  // user, for an operator.
+  string actor_kind = 4;
+  // The operator's ward user ID.
+  string actor_id = 5;
+  // file.open or file.delete.
+  string action = 6;
+  // file.
+  string resource_type = 7;
+  // The key of the file.
+  string resource_id = 8;
+  // success.
+  string outcome = 9;
+  // Why, in the operator's words.
+  string reason = 10;
+  // What the file was: its uploader, purpose, content_type, size and state.
+  map<string, string> attributes = 11;
+  string client_ip = 12;
+}
