@@ -15,6 +15,7 @@ import (
 	"github.com/luminyra/crate/internal/application/files"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/crate/internal/port/rpc"
+	dovenats "github.com/luminyra/dove/nats"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/seal/box"
 	"github.com/luminyra/seal/pass"
@@ -93,6 +94,9 @@ func (c *Config) Validate() error {
 		p.Addf("webhooks", "lifetime and timeout must be positive")
 	}
 	p.Check("events", c.Events.validate())
+	if c.Events.Enabled || c.Ward.Events.Enabled {
+		p.Check("", veto.Field("nats.url", c.NATS.URL, veto.Required, dovenats.CheckURL))
+	}
 	address(&p, "http.addr", c.HTTP.Addr)
 	address(&p, "grpc.addr", c.GRPC.Addr)
 	if !c.Internal.Disabled {

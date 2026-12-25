@@ -156,6 +156,8 @@ func TestInvalid(t *testing.T) {
 		"window":               {minimal + "[download]\nlifetime = \"1s\"\nwindow = \"0s\"\n", "download.window"},
 		"clean-up":             {minimal + "[clean_up]\nbatch = 0\n", "clean_up"},
 		"webhooks":             {minimal + "[webhooks]\ntimeout = \"0s\"\n", "webhooks"},
+		"events host":          {minimal + "[nats]\nurl = \"nats\"\n[events]\nenabled = true\n", "nats.url"},
+		"ward's host":          {minimal + "[nats]\nurl = \"nats\"\n[ward.events]\nenabled = true\n", "nats.url"},
 		"events":               {minimal + "[events]\nenabled = true\nstream = \"a b\"\nsubject_prefix = \"a.*\"\n", "events.stream"},
 		"connections":          {strings.Replace(minimal, "[storage]", "max_open_conns = 2\n[storage]", 1) + "[events]\nenabled = true\n", "database.max_open_conns"},
 		"ward's stream":        {minimal + "[ward.events]\nenabled = true\ngroup = \"a.b\"\n", "ward.events.group"},
