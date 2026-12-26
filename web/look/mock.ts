@@ -77,7 +77,7 @@ let seed = 7;
 const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const token = () => Array.from({ length: 26 }, () => letters[Math.floor(random() * 32)]).join("");
-// The people of ward's mock in bridge; the first has bought and sent the most.
+// The people of ward's mock in deck; the first has bought and sent the most.
 const uid = (n: number) => `01a2a202-8db2-72e1-b280-${(0x2527dc3780 + n * 7919).toString(16).padStart(12, "0")}`;
 const buyer = uid(0);
 const machine = "m_5kq2v8xw3n7r";
@@ -449,7 +449,7 @@ const json = (res: ServerResponse, v: unknown, status = 200) => {
 
 // api is crate's AdminService alone, and the storage that it gives addresses
 // of. A state other than the usual is in the address, as
-// /look-error/v1/admin/overview. bridge's preview has it too.
+// /look-error/v1/admin/overview. deck's preview has it too.
 export const api: Connect.NextHandleFunction = async (req, res, next) => {
   const url = new URL(req.url ?? "/", "http://look");
   const [, stored] = /^\/look-files\/(\w+)$/.exec(url.pathname) ?? [];
@@ -467,7 +467,7 @@ export const api: Connect.NextHandleFunction = async (req, res, next) => {
   if (state === "error") return json(res, { title: "internal error" }, 500);
   let sent = "";
   for await (const chunk of req) sent += chunk;
-  // Where this is asked from: bridge's preview has it under /api/crate.
+  // Where this is asked from: deck's preview has it under /api/crate.
   const base = (req.originalUrl ?? "").replace(/(\/look-\w+)?\/v1\/admin\/.*$/, "");
   const found = answer(req.method ?? "GET", url, state, base, sent ? (JSON.parse(sent) as Sent) : {});
   if (Array.isArray(found)) return json(res, found[1], found[0]);

@@ -194,7 +194,7 @@ Nothing tells of an upload that was never completed. With `events.enabled`, crat
 
 ## The console
 
-`crate.admin.v1.AdminService`, under `/v1/admin/`, is for the people who operate crate, through a web console: how much each app holds, its files in every state, opening and deleting one, how the apps are set up, and who did what. [`web/`](web) is that console, in English and Simplified Chinese: a static site, built and deployed apart from crate, as [web/README.md](web/README.md) says; [bridge](https://github.com/luminyra/bridge) shows its pages among those of the other services. The API is off until `console.app` names the ward app that operators sign in to; one app may serve the consoles of many services, since the roles carry the name of each:
+`crate.admin.v1.AdminService`, under `/v1/admin/`, is for the people who operate crate, through a web console: how much each app holds, its files in every state, opening and deleting one, how the apps are set up, and who did what. [`web/`](web) is that console, in English and Simplified Chinese: a static site, built and deployed apart from crate, as [web/README.md](web/README.md) says; [deck](https://github.com/luminyra/deck) shows its pages among those of the other services. The API is off until `console.app` names the ward app that operators sign in to; one app may serve the consoles of many services, since the roles carry the name of each:
 
 ```toml
 [console]

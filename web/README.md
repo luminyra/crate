@@ -29,9 +29,9 @@ The console has the [console look](https://github.com/luminyra/theme#console-loo
 - **Secrets are written and never read.** Of those that are saved there is a hint; a new key is shown once.
 - **The largest first does not go with an uploader**, so picking one leaves out the other.
 
-## In bridge
+## In deck
 
-[bridge](https://github.com/luminyra/bridge), the console of all services, shows these pages too. It installs this directory from git as `crate-console` and imports `crate-console/embed` (`src/embed.tsx`): the whole console without its frame, a card for its first page, and what crate knows of one user (`src/features/embed`). bridge signs the operator in and picks the app. [Embedding a console](https://github.com/luminyra/theme/blob/main/console/README.md#embedding-a-console) says how the two fit together. For images to show there, bridge's `Content-Security-Policy` needs the same origins as [this one's](#deploy).
+[deck](https://github.com/luminyra/deck), the console of all services, shows these pages too. It installs this directory from git as `crate-console` and imports `crate-console/embed` (`src/embed.tsx`): the whole console without its frame, a card for its first page, and what crate knows of one user (`src/features/embed`). deck signs the operator in and picks the app. [Embedding a console](https://github.com/luminyra/theme/blob/main/console/README.md#embedding-a-console) says how the two fit together. For images to show there, deck's `Content-Security-Policy` needs the same origins as [this one's](#deploy).
 
 ## Configure
 
