@@ -12,7 +12,7 @@ crate is the file service of the Luminyra platform. An app's users and backends 
 - **Limits and usage.** Each user has a daily number of uploads and bytes, counted right when many arrive at once. Backends read how much a user, or the whole app, holds.
 - **Clean.** Uploads that were never completed go, with their parts, and so do files past their retention and those of users whom ward deleted, unless the purpose keeps them.
 - **Events.** `file.completed` and `file.deleted`, with the reason, go to NATS JetStream and, if the app asks, to its webhook. They are staged in the transaction of the change, so none is lost.
-- **A console for operators.** [`web/`](web) is a static site where people who sign in at ward see what each app stores, find a file, open it and delete it, with an audit log.
+- **A console for operators.** [`web/`](web) is a static site where people who sign in at ward see what each app stores, find a file, open it and delete it, and set up the apps, with an audit log.
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/crate/cover-v2.webp" alt="Colored brushstrokes surround a wooden shipping crate holding a teal bundle on a low platform." width="640"></p>
 
@@ -42,7 +42,7 @@ $EDITOR deploy/crate.local.toml  # console.app
 make dev                         # crate on :8080 (HTTP), :9090 (gRPC) and :9100 (metrics, probes, ward's webhook)
 ```
 
-Add your app of ward, with the access token of an operator who has the role `crate.settings`, give it a purpose, and make a key for its backend:
+Add your app of ward, give it a purpose, and make a key for its backend. An operator with the role `crate.settings` does so in [the console](#the-console), or with their access token:
 
 ```sh
 admin=(-H "Authorization: Bearer $OPERATOR_TOKEN" -H "Content-Type: application/json")
@@ -194,7 +194,7 @@ Nothing tells of an upload that was never completed. With `events.enabled`, crat
 
 ## The console
 
-`crate.admin.v1.AdminService`, under `/v1/admin/`, is for the people who operate crate, through a web console: how much each app holds, its files in every state, opening and deleting one, and who did so. [`web/`](web) is that console, in English and Simplified Chinese: a static site, built and deployed apart from crate, as [web/README.md](web/README.md) says; [bridge](https://github.com/luminyra/bridge) shows its pages among those of the other services. The API is off until `console.app` names the ward app that operators sign in to; one app may serve the consoles of many services, since the roles carry the name of each:
+`crate.admin.v1.AdminService`, under `/v1/admin/`, is for the people who operate crate, through a web console: how much each app holds, its files in every state, opening and deleting one, how the apps are set up, and who did what. [`web/`](web) is that console, in English and Simplified Chinese: a static site, built and deployed apart from crate, as [web/README.md](web/README.md) says; [bridge](https://github.com/luminyra/bridge) shows its pages among those of the other services. The API is off until `console.app` names the ward app that operators sign in to; one app may serve the consoles of many services, since the roles carry the name of each:
 
 ```toml
 [console]
@@ -216,7 +216,7 @@ The key of a file whose `downloads` is `"app"` is all that a user of that app ne
 
 ## Apps
 
-Which apps of ward crate serves, and how, is in the database. Operators change it with `AdminService` while crate runs, and a change holds for every replica within about a second.
+Which apps of ward crate serves, and how, is in the database. Operators change it in [the console](#the-console), or with `AdminService`, while crate runs, and a change holds for every replica within about a second.
 
 | Of an app | Calls | What it is |
 |---|---|---|
