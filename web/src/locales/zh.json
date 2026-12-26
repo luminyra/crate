@@ -2,7 +2,7 @@
   "nav": {
     "tagline": "文件",
     "groups": { "storage": "存储", "records": "记录" },
-    "pages": { "overview": "概览", "files": "文件", "purposes": "用途与限制", "audit": "审计日志", "settings": "设置" }
+    "pages": { "overview": "概览", "files": "文件", "purposes": "用途与限制", "audit": "审计日志", "settings": "应用设置" }
   },
   "roles": { "admin": "管理员", "viewer": "只读", "settings": "设置管理", "both": "管理员、设置管理" },
   "login": { "title": "登录 crate", "unconfigured": "config.json 需要写明 ward 的地址（issuer）、控制台在其中的应用（client_id）和 crate 接口的地址（server），见 crate/web 的 README。" },
@@ -264,7 +264,7 @@
       "open": "打开或下载",
       "delete": "删除文件",
       "other": "其他操作",
-      "appCreate": "添加应用",
+      "appCreate": "开通应用",
       "appUpdate": "修改用途、限制或状态",
       "wardKey": "修改 ward 密钥",
       "appDelete": "删除应用",
@@ -461,9 +461,9 @@
     "deleteType": "输入应用 ID 以确认",
     "deleteOther": "与应用 ID 不一致。",
     "deleted": "应用已删除",
-    "add": "添加应用",
-    "added": "应用已添加",
-    "addHint": "添加后 crate 开始为 ward 中的这个应用服务。添加用途之前，它不接受任何文件。",
+    "add": "开通应用",
+    "added": "应用已开通",
+    "addHint": "开通后 crate 开始为 ward 中的这个应用服务。添加用途之前，它不接受任何文件。",
     "none": "crate 还没有应用",
     "noneHint": "添加第一个需要存储文件的 ward 应用。",
     "noneViewer": "请让有 crate.settings 角色的人添加第一个应用。",

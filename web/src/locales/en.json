@@ -2,7 +2,7 @@
   "nav": {
     "tagline": "Files",
     "groups": { "storage": "Storage", "records": "Records" },
-    "pages": { "overview": "Overview", "files": "Files", "purposes": "Purposes and limits", "audit": "Audit log", "settings": "Settings" }
+    "pages": { "overview": "Overview", "files": "Files", "purposes": "Purposes and limits", "audit": "Audit log", "settings": "App settings" }
   },
   "roles": { "admin": "Administrator", "viewer": "Viewer", "settings": "Settings", "both": "Administrator, settings" },
   "login": {
@@ -276,7 +276,7 @@
       "open": "Opened or downloaded",
       "delete": "Deleted a file",
       "other": "Something else",
-      "appCreate": "Added an app",
+      "appCreate": "Set up an app",
       "appUpdate": "Changed purposes, limits or status",
       "wardKey": "Changed the ward key",
       "appDelete": "Deleted an app",
@@ -485,8 +485,8 @@
     "deleteType": "Type the app ID to confirm",
     "deleteOther": "This is not the ID of the app.",
     "deleted": "The app was deleted",
-    "add": "Add app",
-    "added": "The app was added",
+    "add": "Set up app",
+    "added": "The app was set up",
     "addHint": "crate then serves this app of ward. It takes no files until you add a purpose.",
     "none": "crate serves no app yet",
     "noneHint": "Add the first app of ward that should store files.",

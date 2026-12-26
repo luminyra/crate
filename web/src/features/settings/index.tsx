@@ -104,10 +104,10 @@ function Shown({ settings: s, name }: { settings: AppSettings; name: string }) {
         </Row>
       </Settings>
       <Webhook app={app} off={!s.app.enabled} />
+      <Keys app={app} />
       <Settings>
         <WardKey settings={s} name={name} />
       </Settings>
-      <Keys app={app} />
       {maySet && <DeleteApp app={app} name={name} holds={holds && holds.length > 0} />}
       <ConfirmDialog open={stopping} onOpenChange={setStopping} title={t("appSettings.turnOffTitle", { name })} description={t("appSettings.turnOffConfirm")} confirmLabel={t("appSettings.turnOff")} done={t("appSettings.turnedOff")} onConfirm={() => save(s, { enabled: false })} />
     </div>

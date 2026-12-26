@@ -520,17 +520,17 @@ describe("the settings of an app", { concurrency: 3 }, () => {
 
   test("add an app of ward's, and delete it once its ID is typed", async () => {
     const { page, problems, close } = await alone("");
-    await button(page, "Add app").click();
+    await button(page, "Set up app").click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("textbox", { name: "App ID" }).fill("look");
-    await dialog.getByRole("button", { name: "Add" }).click();
+    await dialog.getByRole("button", { name: "Set up app" }).click();
     await dialog.getByText("Operators sign in to this app, so crate cannot serve it.").waitFor();
     await dialog.getByRole("textbox", { name: "App ID" }).fill("somebody");
-    await dialog.getByRole("button", { name: "Add" }).click();
+    await dialog.getByRole("button", { name: "Set up app" }).click();
     await dialog.getByText("ward has no app with this ID.", { exact: true }).first().waitFor();
     assert.deepEqual(await audit(page), []);
     await dialog.getByRole("textbox", { name: "App ID" }).fill(lab);
-    await dialog.getByRole("button", { name: "Add" }).click();
+    await dialog.getByRole("button", { name: "Set up app" }).click();
     await page.waitForURL(new RegExp(`settings\\?app=${lab}`));
     await page.getByText("0 purposes").waitFor();
     await button(page, "Delete app").click();
@@ -616,7 +616,7 @@ describe("by the keyboard", { concurrency: 3 }, () => {
       assert.ok(at.seen, `${at.name} shows the focus`);
       reached.push(at.name);
     }
-    for (const name of ["Overview", "Settings", "Audit log", "Newest"]) assert.ok(reached.includes(name), `${name} is reached, of ${reached}`);
+    for (const name of ["Overview", "App settings", "Audit log", "Newest"]) assert.ok(reached.includes(name), `${name} is reached, of ${reached}`);
     assert.ok(reached.some((n) => n.includes(first.name!)));
     await close();
   });
