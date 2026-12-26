@@ -74,11 +74,16 @@ async function audit(page: Page): Promise<string[]> {
       runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa", "best-practice"],
       rules: { "target-size": { enabled: false }, region: { enabled: !document.querySelector("[role=menu],[role=listbox],[data-sonner-toast]") } },
     });
-    return violations.flatMap((v: { id: string; nodes: { target: string[]; failureSummary: string }[] }) => v.nodes.map((n) => `${v.id} ${n.target}: ${n.failureSummary.split("\n")[1]}`));
+    // Scrolled out of sight in a dialog, a link to a page, whose address begins
+    // with a hash, is taken for a skip link.
+    const route = (v: { id: string }, n: { html: string }) => v.id === "skip-link" && /href="[^"]*#\//.test(n.html);
+    return violations.flatMap((v: { id: string; nodes: { target: string[]; html: string; failureSummary: string }[] }) => v.nodes.filter((n) => !route(v, n)).map((n) => `${v.id} ${n.target}: ${n.failureSummary.split("\n")[1]}`));
   });
 }
 
 async function sound({ page, problems }: { page: Page; problems: string[] }) {
+  // An address of a record opens it over its list.
+  if (/#\/(files|purposes)\/[^/?]/.test(page.url())) await page.locator("[data-slot=record]").waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing runs off the side");
   assert.equal(await page.locator("h1").count(), 1, "one h1");
   assert.deepEqual(await audit(page), []);
@@ -140,7 +145,7 @@ describe("files", { concurrency: 3 }, () => {
     const { page, problems, close } = await open("files");
     const box = page.getByRole("textbox", { name: /paste a file's key/ });
     await box.fill(first.key);
-    await page.getByRole("heading", { name: first.name, level: 1 }).waitFor();
+    await page.getByRole("heading", { name: first.name, level: 2 }).waitFor();
     await page.goBack();
     await box.fill(buyer);
     await page.getByRole("region", { name: "What this uploader uses" }).waitFor();
@@ -171,7 +176,8 @@ describe("files", { concurrency: 3 }, () => {
   test("back from a file is the list of its app", async () => {
     const { page, close } = await open("files?app=01a2a202-8d51-76f5-a2d8-edf9261bb394");
     await page.getByRole("link", { name: /Heron call/ }).click();
-    await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Files" }).click();
+    await page.locator("[data-slot=record]").waitFor();
+    await page.keyboard.press("Escape");
     await page.getByRole("link", { name: /Heron call/ }).waitFor();
     await close();
   });
@@ -193,7 +199,7 @@ describe("a file's content", { concurrency: 3 }, () => {
     assert.deepEqual(await audit(page), []);
     await button(page, "thumb").click();
     assert.match((await image.getAttribute("src"))!, /thumb/);
-    await button(page, "Close").click();
+    await page.locator("[data-slot=record]").getByRole("button", { name: "Close" }).click();
     assert.equal(await image.count(), 0);
     assert.deepEqual(problems, []);
     await close();
@@ -213,7 +219,7 @@ describe("a file's content", { concurrency: 3 }, () => {
     await page.route("**/look-files/**", (r) => r.fulfill({ body: "x", headers: { "Content-Disposition": "attachment; filename=x.jpg" } }));
     const [download] = await Promise.all([page.waitForEvent("download"), button(page, "Download and record").click()]);
     assert.equal(download.suggestedFilename(), "x.jpg");
-    await page.getByRole("heading", { name: first.name, level: 1 }).waitFor();
+    await page.getByRole("heading", { name: first.name, level: 2 }).waitFor();
     await close();
   });
 
@@ -279,7 +285,7 @@ describe("a purpose", { concurrency: 3 }, () => {
     assert.equal(await page.getByRole("textbox", { name: "Name", exact: true }).count(), 0);
     assert.equal(await page.getByRole("combobox", { name: "Who can download" }).count(), 0);
     assert.equal(await exact(page, "Remove").count(), 0);
-    await button(page, "Close").click();
+    await page.locator("[data-slot=record]").getByRole("button", { name: "Close" }).click();
     await asked(page).getByText(/New uploads for it are refused/).waitFor();
     assert.deepEqual(await audit(page), []);
     const sent = await sentBy(page, "PUT", /apps\/[^/]+$/, () => asked(page).getByRole("button", { name: "Close" }).click());
@@ -308,7 +314,7 @@ describe("a purpose", { concurrency: 3 }, () => {
   test("is added, renamed while it has no files, and removed", async () => {
     const { page, problems, close } = await alone(`purposes?app=${notes}`);
     await page.getByRole("link", { name: /Add purpose/ }).click();
-    await page.getByRole("heading", { level: 1, name: "New purpose" }).waitFor();
+    await page.getByRole("heading", { level: 2, name: "New purpose" }).waitFor();
     await button(page, "Add purpose").click();
     await page.getByText("Add at least one kind of file.").waitFor();
     assert.deepEqual(await audit(page), []);
@@ -364,12 +370,13 @@ describe("a purpose", { concurrency: 3 }, () => {
   test("is not left with something unsaved without asking", async () => {
     const { page, close } = await alone(attachment);
     await page.getByRole("textbox", { name: "Largest size of PDF document" }).fill("7");
-    await page.getByRole("link", { name: "Overview" }).click();
+    await page.keyboard.press("Escape");
     await asked(page).getByRole("button", { name: "Cancel" }).click();
     assert.equal(await page.getByRole("textbox", { name: "Largest size of PDF document" }).inputValue(), "7");
-    await page.getByRole("link", { name: "Overview" }).click();
+    await page.keyboard.press("Escape");
     await asked(page).getByRole("button", { name: "Leave" }).click();
-    await page.getByRole("heading", { level: 1, name: "Overview" }).waitFor();
+    await page.waitForURL(/purposes(\?|$)/);
+    await page.locator("[data-slot=record]").waitFor({ state: "detached" });
     await close();
   });
 
@@ -544,8 +551,11 @@ describe("the settings of an app", { concurrency: 3 }, () => {
       for (const address of [`settings?app=${shop}`, `purposes?app=${shop}`, `purposes/${shop}/avatar`, `settings?app=${harbor}`, ""]) {
         const { page, close } = await open(address, {}, state);
         await page.waitForLoadState("networkidle");
-        if (address) await page.getByText(/needs the role crate.settings/).waitFor();
-        assert.equal(await page.getByRole("main").getByRole("button", { name: /save|add|turn|change|replace|remove|revoke|new|delete|put|close/i }).count(), 0, `${state} ${address}`);
+        // A record covers the page under it.
+        const record = page.locator("[data-slot=record]");
+        const here = (await record.count()) ? record : page.getByRole("main");
+        if (address) await here.getByText(/needs the role crate.settings/).waitFor();
+        assert.equal(await here.getByRole("button", { name: /save|add|turn|change|replace|remove|revoke|new|delete|put|close/i }).count(), 0, `${state} ${address}`);
         await close();
       }
     }
@@ -575,7 +585,7 @@ describe("by the keyboard", { concurrency: 3 }, () => {
     page.on("request", (r) => r.url().endsWith(":delete") && sent.push(r.postData() ?? ""));
     await button(page, "Delete").focus();
     await page.keyboard.press("Enter");
-    const dialog = page.getByRole("dialog");
+    const dialog = page.locator("[role=dialog][data-nested]");
     await dialog.getByText("This cannot be undone.").waitFor();
     await dialog.getByRole("button", { name: "Delete for good" }).press("Enter");
     await dialog.getByText("Say why. It goes into the audit log.").waitFor();
@@ -618,7 +628,7 @@ describe("by the keyboard", { concurrency: 3 }, () => {
     await page.getByRole("option", { name: /Open this file in 山隅书店/ }).waitFor();
     assert.deepEqual(await audit(page), []);
     await page.keyboard.press("Enter");
-    await page.getByRole("heading", { name: first.name, level: 1 }).waitFor();
+    await page.getByRole("heading", { name: first.name, level: 2 }).waitFor();
     await close();
   });
 });
