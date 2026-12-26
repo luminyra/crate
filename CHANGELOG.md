@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
+Released as `v0.2.0`.
+
 ### Changed
 
 - **Breaking:** this version needs a new database. `0001_init.sql` changes in place, and a database made by v0.1.0 fails cask's checksum check. `crate import` moves the apps of the old configuration file into the new one.
