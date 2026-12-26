@@ -1,13 +1,22 @@
 import { EntityIcon } from "@luminyra/console/entity-icon";
-import { Eye, History, Trash2 } from "lucide-react";
+import { AppWindow, Eye, History, KeyRound, Trash2, Webhook } from "lucide-react";
 
-const icons = { "file.open": Eye, "file.delete": Trash2 };
-export const actions = Object.keys(icons) as (keyof typeof icons)[];
+import type { Action } from "@/lib/audit";
 
-// actionKey is where the locales name an action.
-export const actionKey = (action: string) => `audit.actions.${action === "file.open" ? "open" : action === "file.delete" ? "delete" : "other"}` as const;
+const icons: Record<Action, typeof Eye> = {
+  "file.open": Eye,
+  "file.delete": Trash2,
+  "app.create": AppWindow,
+  "app.update": AppWindow,
+  "app.ward_key": KeyRound,
+  "app.delete": Trash2,
+  "key.create": KeyRound,
+  "key.revoke": KeyRound,
+  "webhook.save": Webhook,
+  "webhook.delete": Trash2,
+};
 
 export function ActionTile({ action }: { action: string }) {
-  const Icon = icons[action as "file.open"] ?? History;
-  return <EntityIcon kind="event" mark={<Icon />} className={action === "file.delete" ? "bg-destructive/10 text-destructive" : undefined} />;
+  const Icon = icons[action as Action] ?? History;
+  return <EntityIcon kind="event" mark={<Icon />} className={/\.(delete|revoke)$/.test(action) ? "bg-destructive/10 text-destructive" : undefined} />;
 }

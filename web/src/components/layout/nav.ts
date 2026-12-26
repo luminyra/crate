@@ -1,9 +1,9 @@
 import type { LinkProps } from "@tanstack/react-router";
-import { Files, LayoutDashboard, type LucideIcon, ScrollText, SlidersHorizontal } from "lucide-react";
+import { Files, LayoutDashboard, type LucideIcon, ScrollText, Settings2, SlidersHorizontal } from "lucide-react";
 
 export interface NavItem {
   to: NonNullable<LinkProps["to"]>;
-  label: "overview" | "files" | "purposes" | "audit";
+  label: "overview" | "files" | "purposes" | "settings" | "audit";
   icon: LucideIcon;
 }
 
@@ -21,6 +21,7 @@ export const nav: NavGroup[] = [
     items: [
       { to: "/files", label: "files", icon: Files },
       { to: "/purposes", label: "purposes", icon: SlidersHorizontal },
+      { to: "/settings", label: "settings", icon: Settings2 },
     ],
   },
   { title: "records", items: [{ to: "/audit", label: "audit", icon: ScrollText }] },

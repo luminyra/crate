@@ -2,7 +2,7 @@ import type { Cursor } from "@luminyra/console/data-table/data-table";
 import { readPart } from "@luminyra/console/lib/pages";
 import { infiniteQueryOptions, queryOptions, useInfiniteQuery } from "@tanstack/react-query";
 
-import { api, appPath, type AuditEvent, type FileDetail, type FileInfo, filePath, type Overview, type Query, type Uploader } from "@/lib/api";
+import { api, type AppKey, appPath, type AppSettings, type AuditEvent, type FileDetail, type FileInfo, filePath, type Overview, type Query, served, type Uploader, type WebhookSettings } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
 // How many rows a page of a table has, which is one page of the API.
@@ -32,6 +32,11 @@ export function usePages<T>(options: ReturnType<typeof pages<T>>): { cursor: Cur
     loading: q.isPending,
   };
 }
+
+export const servedQuery = queryOptions({ queryKey: qk.apps(), queryFn: served });
+export const appSettingsQuery = (app: string) => queryOptions({ queryKey: qk.appSettings(app), queryFn: () => api.get<AppSettings>(appPath(app)) });
+export const appKeysQuery = (app: string) => queryOptions({ queryKey: qk.appKeys(app), queryFn: () => api.get<{ keys?: AppKey[] }>(appPath(app, "keys")).then((r) => r.keys ?? []) });
+export const webhookQuery = (app: string) => queryOptions({ queryKey: qk.webhook(app), queryFn: () => api.get<WebhookSettings>(appPath(app, "webhook")) });
 
 export const overviewQuery = (app = "") => queryOptions({ queryKey: qk.overview(app), queryFn: () => api.get<Overview>("overview", { app_id: app }) });
 

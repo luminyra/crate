@@ -98,26 +98,46 @@ function refusal(status: number, text: string): ApiError {
 export const api = {
   get: <T>(path: string, query?: Query) => request<T>("GET", path, { query }),
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, { body }),
+  put: <T>(path: string, body: unknown) => request<T>("PUT", path, { body }),
+  del: (path: string) => request<unknown>("DELETE", path),
 };
 
-const enc = encodeURIComponent;
+export const enc = encodeURIComponent;
 
-export const appPath = (app: string, rest: string) => `apps/${enc(app)}/${rest}`;
+// appPath is an app's, or a path under it. A verb, such as :setWardKey, takes no
+// slash before it.
+export const appPath = (app: string, rest = "") => `apps/${enc(app)}${!rest || rest.startsWith(":") ? "" : "/"}${rest}`;
 // A key is <uploader>/<random>, whose slash is one of the path's.
 export const filePath = (app: string, key: string, verb = "") => appPath(app, `files/${key.split("/").map(enc).join("/")}${verb}`);
 
 // me is who signed in, what they may do, and the apps that crate serves, which
 // every page needs to name what it shows.
 export async function me(): Promise<Me> {
-  const [operator, { apps = [] }] = await Promise.all([api.get<Operator>("operator"), api.get<{ apps?: App[] }>("apps")]);
-  return { id: operator.userId, name: operator.name ?? "", role: operator.admin ? "admin" : "viewer", apps };
+  const [operator, all] = await Promise.all([api.get<Operator>("operator"), served()]);
+  return { id: operator.userId, name: operator.name ?? "", admin: !!operator.admin, settings: !!operator.settings, ...all };
 }
 
-export interface Me {
+// served is the apps that crate serves, and what their purposes may use.
+export async function served(): Promise<Served> {
+  const { apps = [], buckets = [], variantsAvailable = false } = await api.get<Partial<Served>>("apps");
+  return { apps, buckets, variantsAvailable };
+}
+
+export interface Served {
+  apps: App[];
+  // buckets are those that a purpose may use, the usual one first.
+  buckets: string[];
+  // variantsAvailable says whether crate can make smaller versions of images.
+  variantsAvailable: boolean;
+}
+
+export interface Me extends Served {
   id: string;
   name: string;
-  role: "viewer" | "admin";
-  apps: App[];
+  // admin may open and delete files, and settings change how apps are served.
+  // Neither includes the other.
+  admin: boolean;
+  settings: boolean;
 }
 
 // --- shapes of crate's AdminService, as api/proto defines them; its JSON has
@@ -127,6 +147,7 @@ export interface Operator {
   userId: string;
   name?: string;
   admin?: boolean;
+  settings?: boolean;
 }
 
 export interface App {
@@ -135,6 +156,38 @@ export interface App {
   purposes?: Purpose[];
   limits?: Limits;
   webhookHost?: string;
+  enabled?: boolean;
+  // problem is why its settings cannot be used as they are stored, and stopped
+  // says that crate does not serve the app because of that.
+  problem?: string;
+  stopped?: boolean;
+}
+
+export interface AppSettings {
+  app: App;
+  revision?: string;
+  wardKeyHint?: string;
+  wardKeyProblem?: string;
+  createTime?: string;
+  updateTime?: string;
+}
+
+export interface AppKey {
+  keyId: string;
+  name?: string;
+  hint?: string;
+  createTime?: string;
+  createdBy?: string;
+}
+
+export interface WebhookSettings {
+  enabled?: boolean;
+  // revision is zero while there is no webhook.
+  revision?: string;
+  settings?: Record<string, string>;
+  secretHints?: Record<string, string>;
+  problem?: string;
+  updateTime?: string;
 }
 
 export interface Limits {
@@ -152,6 +205,8 @@ export interface Purpose {
   retentionSeconds?: string;
   keepDeleted?: boolean;
   variants?: Variant[];
+  bucket?: string;
+  closed?: boolean;
 }
 
 export interface TypeLimit {
@@ -228,6 +283,7 @@ export interface FileDetail {
   purposeConfigured?: boolean;
   variants?: Variant[];
   uploaderDeleted?: boolean;
+  bucket?: string;
 }
 
 export interface Opened {

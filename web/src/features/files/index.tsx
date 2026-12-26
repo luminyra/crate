@@ -1,41 +1,41 @@
-import { AppMark } from "@luminyra/console/app-mark";
 import { DataTable } from "@luminyra/console/data-table/data-table";
 import { useHost } from "@luminyra/console/embed";
 import { Filters, PickFilter, RangeFilter, TextFilter } from "@luminyra/console/filters";
 import { columns } from "@luminyra/console/lib/table";
 import { useFilters } from "@luminyra/console/lib/use-filters";
 import { PageHeader } from "@luminyra/console/page-header";
-import { List, ListItem, Section } from "@luminyra/console/section";
+import { Section } from "@luminyra/console/section";
 import { Segmented } from "@luminyra/console/segmented";
 import { SelectDropdown } from "@luminyra/console/select-dropdown";
 import { Card } from "@luminyra/console/ui/card";
 import { When } from "@luminyra/console/when";
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
+import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { FileLink } from "@/components/file-link";
+import { PickApp } from "@/components/pick-app";
 import { State, type StateName, stateNames, states } from "@/components/state";
 import { UploaderName } from "@/components/uploader-name";
 import { UploaderHolds, UploaderToday } from "@/components/uploader-usage";
 import { useSession } from "@/context/session";
-import { useApps, useFilesApp, useRememberApp } from "@/hooks/use-apps";
+import { useApps, useOneApp, useRememberApp } from "@/hooks/use-apps";
 import type { FileInfo } from "@/lib/api";
 import { families } from "@/lib/content";
 import { span } from "@/lib/days";
-import { bytes, count, int } from "@/lib/format";
+import { bytes, int } from "@/lib/format";
 import { partsOf } from "@/lib/key";
-import { filesQuery, overviewQuery, pageSize, uploaderQuery, usePages } from "@/lib/queries";
+import { filesQuery, pageSize, uploaderQuery, usePages } from "@/lib/queries";
 
 const route = getRouteApi("/files");
 
 // FilesPage lists the files of one app, in every state. crate has no list of
 // every app's: where none is picked, one is chosen first.
 export function FilesPage() {
-  const app = useFilesApp();
+  const { t } = useTranslation();
+  const app = useOneApp();
   useRememberApp(app);
-  return app ? <FileList key={app} app={app} /> : <PickApp />;
+  return app ? <FileList key={app} app={app} /> : <PickApp to="/files" title={t("nav.pages.files")} description={t("files.description")} question={t("files.pickApp")} />;
 }
 
 function FileList({ app }: { app: string }) {
@@ -103,40 +103,5 @@ function Of({ app, id }: { app: string; id: string }) {
         <UploaderToday uploader={u} />
       </div>
     </Section>
-  );
-}
-
-// PickApp chooses the app whose files to list, where the host is at every app.
-function PickApp() {
-  const { t } = useTranslation();
-  const { me } = useSession();
-  const known = useApps();
-  const { data: o } = useQuery(overviewQuery());
-  return (
-    <>
-      <PageHeader title={t("nav.pages.files")} description={t("files.description")} />
-      <Section flush title={t("files.pickApp")}>
-        <List>
-          {me.apps.map(({ appId }) => {
-            const app = known(appId);
-            const held = o?.apps?.find((a) => a.appId === appId);
-            return (
-              <ListItem key={appId} className="relative min-h-15 hover:bg-muted/50">
-                <span className="flex min-w-0 items-center gap-3">
-                  <AppMark {...app} size="sm" beside />
-                  <span className="flex min-w-0 flex-col leading-snug">
-                    <Link to="/files" search={{ app: appId }} className="truncate rounded-sm font-medium outline-ring after:absolute after:inset-0 focus-visible:outline-2">
-                      {app.name}
-                    </Link>
-                    {held && <span className="text-xs text-muted-foreground tabular-nums">{t("overview.holds", { files: count(int(held.files)), bytes: bytes(int(held.bytes)) })}</span>}
-                  </span>
-                </span>
-                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              </ListItem>
-            );
-          })}
-        </List>
-      </Section>
-    </>
   );
 }

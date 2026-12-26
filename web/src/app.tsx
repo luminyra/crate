@@ -7,7 +7,7 @@ import { createHashHistory, RouterProvider } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { type Session, SessionContext } from "@/context/session";
+import { SessionProvider, useSession } from "@/context/session";
 import { Login } from "@/features/auth/login";
 import { NoAccess } from "@/features/auth/no-access";
 import { ApiError, config as loadConfig, me as whoami } from "@/lib/api";
@@ -125,10 +125,15 @@ export function App() {
     );
   }
   if (me.isPending) return <Booting />;
-  const value: Session = { config: config.data, me: me.data, signOut: () => void signOut() };
   return (
-    <SessionContext value={value}>
-      <RouterProvider router={router} context={{ session: value, queryClient }} />
-    </SessionContext>
+    <SessionProvider session={{ config: config.data, me: me.data, signOut: () => void signOut() }} readAt={me.dataUpdatedAt}>
+      <Pages />
+    </SessionProvider>
   );
+}
+
+function Pages() {
+  const session = useSession();
+  const queryClient = useQueryClient();
+  return <RouterProvider router={router} context={{ session, queryClient }} />;
 }

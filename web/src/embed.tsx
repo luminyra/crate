@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type AnyRouter, RouterProvider } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
-import { SessionContext, useSession } from "@/context/session";
+import { SessionProvider, useSession } from "@/context/session";
 import { Home } from "@/features/embed/home";
 import { Person } from "@/features/embed/person";
 import { texts } from "@/i18n";
@@ -20,7 +20,7 @@ import { makeRouter } from "@/router";
 function Session({ children }: { children: ReactNode }) {
   const host = useHost();
   const who = useQuery({ queryKey: qk.me("host"), queryFn: me, staleTime: Infinity });
-  return <SessionGate query={who}>{(me) => <SessionContext value={{ config: settled(), me, signOut: host!.signOut }}>{children}</SessionContext>}</SessionGate>;
+  return <SessionGate query={who}>{(me) => <SessionProvider session={{ config: settled(), me, signOut: host!.signOut }} readAt={who.dataUpdatedAt}>{children}</SessionProvider>}</SessionGate>;
 }
 
 function View({ router }: { router: AnyRouter }) {

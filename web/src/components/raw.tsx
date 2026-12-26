@@ -34,11 +34,38 @@ function Again({ error }: { error: Error }) {
   );
 }
 
+// The queries that hold settings, by the first part of their keys.
+const settings = new Set<unknown>(["apps", "app-settings", "app-keys", "webhook"]);
+
+// Newest reads the settings again after somebody else changed them, and then has
+// the form put away what was typed over the old ones.
+function Newest({ onDone }: { onDone?: () => void }) {
+  const { t } = useTranslation();
+  const queries = useQueryClient();
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="mt-2.5 text-foreground"
+      onClick={async () => {
+        await queries.refetchQueries({ type: "active", predicate: (q) => settings.has(q.queryKey[0]) });
+        onDone?.();
+      }}
+    >
+      <RotateCw aria-hidden="true" />
+      {t("common.newest")}
+    </Button>
+  );
+}
+
 // errorAction is what an error offers beneath its message: the exact words the
 // message stands for, if any, and to read again what did not load.
-export const errorAction = (error: Error) => (
-  <>
-    {error instanceof ApiError && error.detail && error.detail !== error.message && <Raw className="mt-1.5">{error.detail}</Raw>}
-    <Again error={error} />
-  </>
-);
+export const errorAction = (error: Error, onDone?: () => void) => {
+  if (error instanceof ApiError && error.reason === "CRATE_SETTINGS_CHANGED") return <Newest onDone={onDone} />;
+  return (
+    <>
+      {error instanceof ApiError && error.detail && error.detail !== error.message && <Raw className="mt-1.5">{error.detail}</Raw>}
+      <Again error={error} />
+    </>
+  );
+};

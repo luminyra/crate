@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { AuthenticatedLayout } from "@/components/layout/authenticated-layout";
 import type { Session } from "@/context/session";
+import { actions } from "@/lib/audit";
 
 interface RouterContext {
   session: Session;
@@ -33,10 +34,14 @@ const routeTree = root.addChildren([
   }),
   createRoute({ getParentRoute, path: "/files/$app/$uploader/$name", component: lazyRouteComponent(() => import("@/features/files/file-detail"), "FileDetailPage") }),
   createRoute({ getParentRoute, path: "/purposes", validateSearch: z.object({ app: text }), component: lazyRouteComponent(() => import("@/features/purposes"), "PurposesPage") }),
+  // No purpose can have a name with a plus in it.
+  createRoute({ getParentRoute, path: "/purposes/$app/+new", validateSearch: z.object({ name: text }), component: lazyRouteComponent(() => import("@/features/purposes/purpose-detail"), "NewPurposePage") }),
+  createRoute({ getParentRoute, path: "/purposes/$app/$purpose", component: lazyRouteComponent(() => import("@/features/purposes/purpose-detail"), "PurposeDetailPage") }),
+  createRoute({ getParentRoute, path: "/settings", validateSearch: z.object({ app: text }), component: lazyRouteComponent(() => import("@/features/settings"), "SettingsPage") }),
   createRoute({
     getParentRoute,
     path: "/audit",
-    validateSearch: z.object({ app: text, operator: text, action: z.enum(["file.open", "file.delete"]).optional().catch(undefined), file: text, from: day, to: day }),
+    validateSearch: z.object({ app: text, operator: text, action: z.enum(actions).optional().catch(undefined), file: text, from: day, to: day }),
     component: lazyRouteComponent(() => import("@/features/audit"), "AuditPage"),
   }),
 ]);

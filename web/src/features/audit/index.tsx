@@ -8,7 +8,7 @@ import { Hint, When } from "@luminyra/console/when";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
-import { actionKey, actions, ActionTile } from "@/components/action-tile";
+import { ActionTile } from "@/components/action-tile";
 import { AppFilter } from "@/components/app-filter";
 import { AppName } from "@/components/app-name";
 import { paramsOf } from "@/components/file-link";
@@ -16,6 +16,7 @@ import { OperatorName } from "@/components/operator-name";
 import { useSession } from "@/context/session";
 import { useWords } from "@/hooks/use-words";
 import type { AuditEvent } from "@/lib/api";
+import { actionKey, actions, partsOf } from "@/lib/audit";
 import { span } from "@/lib/days";
 import { bytes, int } from "@/lib/format";
 import { short } from "@/lib/key";
@@ -23,8 +24,8 @@ import { auditQuery, pageSize, usePages } from "@/lib/queries";
 
 const route = getRouteApi("/audit");
 
-// AuditPage lists each time an operator opened or deleted a file, the newest
-// first: who, which file, why, and what it was.
+// AuditPage lists each time an operator opened or deleted a file, or changed the
+// settings of an app, the newest first: who, what, and why.
 export function AuditPage() {
   const { t } = useTranslation();
   const { me } = useSession();
@@ -46,15 +47,15 @@ export function AuditPage() {
         </span>
       ),
     }),
-    col.display({ id: "what", header: t("files.one"), cell: ({ row }) => <What event={row.original} /> }),
+    col.display({ id: "what", header: t("audit.about"), cell: ({ row }) => <What event={row.original} /> }),
     ...(search.app || me.apps.length < 2 ? [] : [col.display({ id: "app", header: t("common.app"), cell: ({ row }) => (row.original.appId ? <AppName app={row.original.appId} /> : "—") })]),
-    col.display({ id: "reason", header: t("common.reason"), meta: { className: "sm:max-w-xs", wide: true }, cell: ({ row }) => (row.original.reason ? <span className="text-pretty [overflow-wrap:anywhere]">{row.original.reason}</span> : <span className="text-muted-foreground">{t("audit.noReason")}</span>) }),
+    col.display({ id: "reason", header: t("common.reason"), meta: { className: "sm:max-w-xs", wide: true }, cell: ({ row }) => (row.original.reason ? <span className="text-pretty [overflow-wrap:anywhere]">{row.original.reason}</span> : <span className="text-muted-foreground">{row.original.action.startsWith("file.") ? t("audit.noReason") : "—"}</span>) }),
     col.display({
       id: "operator",
       header: t("audit.operator"),
       cell: ({ row: { original: e } }) => (
         <Hint content={e.clientIp && t("audit.from", { ip: e.clientIp })}>
-          <OperatorName id={e.actorId ?? ""} />
+          {e.actorKind === "system" ? <span>{t("audit.import")}</span> : <OperatorName id={e.actorId ?? ""} />}
         </Hint>
       ),
     }),
@@ -77,8 +78,15 @@ export function AuditPage() {
   );
 }
 
-// Resource is the file by the end of its key: the audit log keeps no names.
-function Resource({ event: { appId, resourceId = "" } }: { event: AuditEvent }) {
+// Resource is the file by the end of its key, as the audit log keeps no names of
+// files, or for a change of settings the way to them.
+function Resource({ event: { appId, action, resourceId = "" } }: { event: AuditEvent }) {
+  const { t } = useTranslation();
+  const { me } = useSession();
+  if (!action.startsWith("file.")) {
+    if (!me.apps.some((a) => a.appId === appId)) return null;
+    return <Link to="/settings" search={{ app: appId }} className="w-fit rounded-sm text-xs font-normal text-link outline-ring hover:underline focus-visible:outline-2">{t("nav.pages.settings")}</Link>;
+  }
   const { name } = paramsOf("", resourceId);
   if (!appId || !name) return <span className="font-mono text-xs text-muted-foreground">{resourceId}</span>;
   return (
@@ -88,9 +96,15 @@ function Resource({ event: { appId, resourceId = "" } }: { event: AuditEvent }) 
   );
 }
 
-// What is what the file was then.
-function What({ event: { attributes: a = {} } }: { event: AuditEvent }) {
+// What is what the file was then, or what of the settings was changed.
+function What({ event: e }: { event: AuditEvent }) {
+  const { t } = useTranslation();
   const words = useWords();
+  const { attributes: a = {} } = e;
+  const parts = partsOf(e).map((p) => ("purpose" in p ? t("audit.parts.purpose", { name: p.purpose }) : p.key === "enabled" ? t(a.enabled === "false" ? "audit.parts.off" : "audit.parts.on") : t(`audit.parts.${p.key}`)));
+  if (a.name) parts.push(a.name);
+  if (a.set) parts.push(t(a.set === "false" ? "audit.parts.removed" : "audit.parts.set"));
+  if (parts.length) return <span className="text-pretty [overflow-wrap:anywhere]">{parts.join(t("common.listComma"))}</span>;
   if (!a.content_type) return <span className="text-muted-foreground">—</span>;
   return (
     <span className="flex min-w-0 flex-col leading-snug max-sm:items-end">

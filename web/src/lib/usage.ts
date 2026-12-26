@@ -1,4 +1,4 @@
-import type { Overview, UploadDay } from "./api";
+import type { App, Overview, UploadDay } from "./api";
 import { int } from "./format.ts";
 
 // What the console works out of an overview.
@@ -61,6 +61,7 @@ export function failing(o: Overview | undefined): (Uploads & { share: number }) 
   return w.abandoned >= few && share > often ? { ...w, share } : null;
 }
 
-// leftover are purposes that the configuration no longer has and that still
-// hold files: crate no longer knows how long to keep those.
-export const leftover = (o: Overview | undefined) => held(o).filter((h) => !h.configured && h.files > 0);
+// leftover are purposes that an app no longer has and that still hold files:
+// crate no longer knows whom to let download those. The settings of an app that
+// is stopped cannot be read, which is said of the app itself.
+export const leftover = (o: Overview | undefined, apps: App[] = []) => held(o).filter((h) => !h.configured && h.files > 0 && !apps.some((a) => a.appId === h.app && a.stopped));

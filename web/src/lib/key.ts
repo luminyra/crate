@@ -3,6 +3,9 @@
 
 const plain = /^[A-Za-z0-9._-]{1,128}$/;
 
+// isTerm says whether text can name a purpose, a smaller version or an app.
+export const isTerm = (text: string) => text.length <= 64 && plain.test(text) && text !== "." && text !== "..";
+
 // partsOf is the uploader and the random part of a whole key, or null for what
 // is none. The random part has 26 characters: a shorter one is still being
 // typed.

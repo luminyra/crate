@@ -119,7 +119,7 @@ function Rules({ detail: d }: { detail: FileDetail }) {
   const words = useWords();
   const p = me.apps.find((a) => a.appId === d.file.appId)?.purposes?.find((p) => p.name === d.file.purpose);
   return (
-    <Section title={t("files.rules")} action={p && <Link to="/purposes" search={{ app: d.file.appId }} className={moreLink}>{t("nav.pages.purposes")}</Link>}>
+    <Section title={t("files.rules")} action={p && <Link to="/purposes/$app/$purpose" params={{ app: d.file.appId, purpose: p.name }} className={moreLink}>{t("files.toRules")}</Link>}>
       <Facts
         items={[
           [t("rules.whoDownloads"), words.downloads(d.downloads)],
@@ -141,6 +141,7 @@ function Technical({ detail: { file: f, ...d } }: { detail: FileDetail }) {
         items={[
           [t("files.key"), <Copyable key="key" value={f.key} />],
           [t("files.contentType"), <code key="type" className="font-mono text-[13px] [overflow-wrap:anywhere]">{f.contentType}</code>],
+          !!d.bucket && [t("purpose.bucket"), <code key="bucket" className="font-mono text-[13px] [overflow-wrap:anywhere]">{d.bucket}</code>],
           !!d.object && [t("files.object"), <Copyable key="object" value={d.object} />],
           !!d.sha256 && [t("files.sha256"), <Copyable key="sha256" value={d.sha256} />],
           !!f.completeTime && [t("files.completed"), <When key="completed" value={f.completeTime} />],

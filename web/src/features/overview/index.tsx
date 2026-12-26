@@ -19,7 +19,9 @@ import { CloudOff, CloudUpload, Files, HardDrive } from "lucide-react";
 import { type CSSProperties, lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { AddAppButton } from "@/components/add-app-button";
 import { AppName } from "@/components/app-name";
+import { NoApps } from "@/components/no-apps";
 import { useSession } from "@/context/session";
 import { useApps } from "@/hooks/use-apps";
 import type { Overview } from "@/lib/api";
@@ -47,12 +49,25 @@ export function OverviewPage() {
   const q = useQuery(overviewQuery(app));
   const o = q.data;
   const go = (app?: string) => void navigate({ to: "/", search: { app }, replace: true });
+  if (me.apps.length === 0) {
+    return (
+      <>
+        <PageHeader title={t("nav.pages.overview")} description={t("overview.description")} />
+        <NoApps />
+      </>
+    );
+  }
   return (
     <>
       <PageHeader
         title={t("nav.pages.overview")}
         description={t("overview.description")}
-        actions={me.apps.length > 1 && !hosted && <SelectDropdown aria-label={t("common.app")} className="w-44" value={app ?? everyApp} items={[{ value: everyApp, label: t("overview.everyApp") }, ...me.apps.map((a) => ({ value: a.appId, label: known(a.appId).name }))]} onChange={(v) => go(v === everyApp ? undefined : v)} />}
+        actions={
+          <>
+            {me.apps.length > 1 && !hosted && <SelectDropdown aria-label={t("common.app")} className="w-44" value={app ?? everyApp} items={[{ value: everyApp, label: t("overview.everyApp") }, ...me.apps.map((a) => ({ value: a.appId, label: known(a.appId).name }))]} onChange={(v) => go(v === everyApp ? undefined : v)} />}
+            {me.apps.length > 0 && !app && <AddAppButton />}
+          </>
+        }
       />
       <ErrorAlert error={q.error} className="mb-5" />
       {(o || !q.error) && (
@@ -60,7 +75,7 @@ export function OverviewPage() {
           <Headline overview={o} />
           <div className={overviewColumns}>
             <div>
-              <Todos title={t("overview.todo")} count={waiting(o)} done={t("overview.todoNone")} loading={!o}>
+              <Todos title={t("overview.todo")} count={waiting(o, me.apps, app)} done={t("overview.todoNone")} loading={!o}>
                 <Waiting overview={o} app={app} />
               </Todos>
               <PerDay overview={o} />
@@ -146,7 +161,7 @@ function Purposes({ overview: o, one }: { overview?: Overview; one: boolean }) {
         </span>
       ),
     }),
-    ...(one ? [] : [col.display({ id: "app", header: t("common.app"), cell: ({ row }) => <AppName app={row.original.app} /> })]),
+    ...(one ? [] : [col.display({ id: "app", header: t("common.app"), meta: { className: "sm:max-w-40" }, cell: ({ row }) => <AppName app={row.original.app} /> })]),
     col.display({ id: "files", header: t("usage.files"), meta: { align: "right" }, cell: ({ row }) => count(row.original.files) }),
     col.display({ id: "bytes", header: t("usage.bytes"), meta: { align: "right" }, cell: ({ row }) => <span className="font-medium">{bytes(row.original.bytes)}</span> }),
     col.display({

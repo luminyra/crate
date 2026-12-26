@@ -44,6 +44,20 @@ export function nameKey(type: string): string | undefined {
   return Object.hasOwn(names, bare) ? names[bare] : undefined;
 }
 
+// knownTypes are the content types that the console has a name for.
+export const knownTypes = Object.keys(names);
+
+// The rules by which crate takes a content type for a purpose, or never.
+const contentType = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,62}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,62}$/;
+export const isType = (type: string) => contentType.test(type);
+
+// scriptable says whether a browser may run script in a file of the type, or in
+// a part of it, as internal/domain/file has it. crate never takes such files.
+export function scriptable(type: string): boolean {
+  const [top, sub = ""] = type.split("/");
+  return top === "multipart" || top === "message" || sub === "xml" || /\+xml$|^xml-|^svg|html|javascript|ecmascript/.test(sub) || (top === "text" && ["jscript", "livescript", "xsl"].includes(sub));
+}
+
 // Images that every browser draws.
 const drawn = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]);
 

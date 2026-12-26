@@ -17,7 +17,7 @@ export function useApps() {
 
 const storageKey = "crate.app";
 
-// rememberApp keeps the app whose files were looked at last, in this browser.
+// rememberApp keeps the app that was looked at last, in this browser.
 const rememberApp = (id: string) => localStorage.setItem(storageKey, id);
 
 export function useRememberApp(id: string | undefined) {
@@ -26,10 +26,10 @@ export function useRememberApp(id: string | undefined) {
   }, [id]);
 }
 
-// useFilesApp is the app whose files are listed: the one in the address, the
-// only one, or the one looked at last. It is undefined where the host is at
-// every app: a guess would seem to be its pick.
-export function useFilesApp(): string | undefined {
+// useOneApp is the app of a page that is always of one, such as the files: the
+// one in the address, the only one, or the one looked at last. It is undefined
+// where the host is at every app: a guess would seem to be its pick.
+export function useOneApp(): string | undefined {
   const { app } = useSearch({ strict: false });
   const { me } = useSession();
   const hosted = !!useHost();

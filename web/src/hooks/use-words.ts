@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
 
-import type { Purpose, Variant } from "@/lib/api";
+import type { Limits, Purpose, Variant } from "@/lib/api";
 import { nameKey } from "@/lib/content";
-import { bytes, duration, int } from "@/lib/format";
+import { bytes, count, duration, int } from "@/lib/format";
 
 // useWords says what crate knows by a code, or by numbers, in plain words.
 export function useWords() {
@@ -21,6 +21,8 @@ export function useWords() {
       return t(users && machines ? "rules.uploaders.both" : users ? "rules.uploaders.users" : machines ? "rules.uploaders.machines" : "rules.uploaders.nobody");
     },
     downloads: (d: Purpose["downloads"]) => t(d === "DOWNLOADS_APP" ? "rules.downloads.app" : "rules.downloads.backend"),
+    // Without one of the limits, nobody but the backend uploads anything.
+    limits: (l?: Limits) => (int(l?.dailyUploads) && int(l?.dailyBytes) ? t("purposes.dailyOf", { uploads: count(int(l?.dailyUploads)), bytes: bytes(int(l?.dailyBytes)) }) : t("purposes.dailyNone")),
     retention: (p: Purpose) => (int(p.retentionSeconds) ? t("rules.retention.for", { time: duration(int(p.retentionSeconds)) }) : t("rules.retention.good")),
     // types are the content types taken, those of one largest size together.
     types: (p: Purpose) => {

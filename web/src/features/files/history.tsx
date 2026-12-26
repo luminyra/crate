@@ -6,9 +6,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
-import { actionKey, ActionTile } from "@/components/action-tile";
+import { ActionTile } from "@/components/action-tile";
 import { OperatorName } from "@/components/operator-name";
 import type { FileInfo } from "@/lib/api";
+import { actionKey } from "@/lib/audit";
 import { fileAuditQuery } from "@/lib/queries";
 
 // History is what operators did with a file, the last first.

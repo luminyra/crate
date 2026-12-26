@@ -27,7 +27,7 @@ export function Home() {
         { label: t("overview.today"), value: count(today(o).all) },
         { label: t("overview.abandonedLately"), value: count(inAll(o).abandoned) },
       ]}
-      count={waiting(o)}
+      count={waiting(o, me.apps, app)}
       done={t("overview.todoNone")}
     >
       <Waiting overview={o} app={app} />
