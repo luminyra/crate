@@ -21,6 +21,8 @@ test("what each purpose holds, the most first", () => {
 
 test("a purpose that is no longer configured and holds files needs a look", () => {
   assert.deepEqual(leftover(overview).map((h) => h.purpose), ["scan"]);
+  // Of an app whose settings cannot be read, all of them would seem gone.
+  assert.deepEqual(leftover(overview, [{ appId: "a", stopped: true }]), []);
 });
 
 test("today is the last day, and a week the last seven", () => {
