@@ -43,6 +43,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `telemetry.otlp_endpoint` must be `host:port` or a gRPC target such as `dns:///collector:4317`; one with `http://`, `https://` or a password is refused at the start, without quoting it. A `nats.url` needs a scheme or a port, as in `nats://nats` or `nats:4222`: a password in its place was looked up as the name of a server, and the log told it.
 - `crate check` finds a malformed `nats.url`, such as a host name alone, and so does the start, before it connects to anything. Until now only the attempt to connect did.
 
+## [event 0.2.0, api 0.2.0] - 2026-12-27
+
+Released as `event/v0.2.0`, `api/v0.2.0`.
+
+### Added
+
+- event: `userId` in the data, and the reason `ByOperator`.
+- api: `crate.admin.v1.AdminService`, for the operators of crate.
+
+### Changed
+
+- event: requires dove/envelope v0.2.0.
+
 ## [0.1.0] - 2026-12-24
 
 Released as `v0.1.0`.
