@@ -12,7 +12,7 @@ crate is the file service of the Luminyra platform. An app's users and backends 
 - **Limits and usage.** Each user has a daily number of uploads and bytes, counted right when many arrive at once. Backends read how much a user, or the whole app, holds.
 - **Clean.** Uploads that were never completed go, with their parts, and so do files past their retention, those of users whom ward deleted, unless the purpose keeps them, and everything of an app that ward deleted.
 - **Events.** `file.completed` and `file.deleted`, with the reason, go to NATS JetStream and, if the app asks, to its webhook. They are staged in the transaction of the change, so none is lost.
-- **A console for operators.** [`web/`](web) is a static site where people who sign in at ward see what each app stores, find a file, open it and delete it, and set up the apps, with an audit log.
+- **A console for operators.** In [Deck](https://github.com/luminyra/deck), operators sign in at ward to see what each app stores, find a file, open it and delete it, and set up the apps, with an audit log.
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/crate/cover-v2.webp" alt="Colored brushstrokes surround a wooden shipping crate holding a teal bundle on a low platform." width="640"></p>
 
@@ -194,7 +194,7 @@ Nothing tells of an upload that was never completed. With `events.enabled`, crat
 
 ## The console
 
-`crate.admin.v1.AdminService`, under `/v1/admin/`, is for the people who operate crate, through a web console: how much each app holds, its files in every state, opening and deleting one, how the apps are set up, and who did what. [`web/`](web) is that console, in English and Simplified Chinese: a static site, built and deployed apart from crate, as [web/README.md](web/README.md) says; [deck](https://github.com/luminyra/deck) shows its pages among those of the other services. The API is off until `console.app` names the ward app that operators sign in to; one app may serve the consoles of many services, since the roles carry the name of each:
+[Deck](https://github.com/luminyra/deck#deploy) calls `crate.admin.v1.AdminService` under `/v1/admin/` to show storage per app, manage files and settings, and read the audit log. Set `CRATE_SERVER` in Deck to crate's HTTP service root and `CRATE_FILES` to the space-separated origins serving file previews. The API is off until `console.app` names Deck's ward app.
 
 ```toml
 [console]
@@ -443,7 +443,6 @@ There is one kind of key. Whatever a backend may do with files, every backend of
 - A purpose cannot be renamed: files keep the name they were uploaded with.
 - Whoever ward deleted from an app can never upload to it again under the same ID. ward does not reuse IDs.
 - Variants are of images alone, not of videos or documents.
-- There are no pages of a web console yet, only [its API](#the-console).
 - With `[identity]`, crate's listeners ask for a client certificate, which a browser has not: a console then needs a gateway in front of `/v1/admin/`.
 
 ## Development
@@ -457,8 +456,6 @@ make lint         # golangci-lint with .golangci.yml
 make generate     # Regenerate the API bindings with buf
 make run          # Run crate with deploy/crate.local.toml, or CONFIG=<file>
 make image        # The crate:dev image, built from the workspace root
-make web          # Build the console into web/dist, with Node 24 and pnpm
-make web-check    # Lint, types, tests and build of the console
 ```
 
 The use cases in `internal/application/files`, and what operators read in `internal/application/console`, are [writ](https://github.com/luminyra/writ) commands and queries, traced by otelwrit and logged by `writ.Log`. A command that writes runs in one transaction, in which `writsql.CommitTo` hands its domain events to the outbox for NATS and to [hail](https://github.com/luminyra/hail)'s queue for the app's webhook. The storage is only ever asked outside a transaction: `CompleteUpload` looks at it first and then records what it saw, guarded by the file's version.
