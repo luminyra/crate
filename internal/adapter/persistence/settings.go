@@ -237,6 +237,24 @@ func (s Settings) AppUsed(ctx context.Context, id string) (bool, error) {
 	return value[bool](ctx, s.Store, "SELECT EXISTS (SELECT 1 FROM uploaders WHERE app_id = $1) OR EXISTS (SELECT 1 FROM files WHERE app_id = $1)", id)
 }
 
+// EmptyApp implements settings.Store. The rows of files stay until the clean-up
+// has removed what the storage has of them.
+func (s Settings) EmptyApp(ctx context.Context, id string, now time.Time, limit int) (int, error) {
+	n, err := s.exec(ctx, `UPDATE files SET status = 'deleted', deleted_at = $2, due_at = $2, version = version + 1
+		WHERE app_id = $1 AND status <> 'deleted' AND key = ANY (ARRAY(SELECT key FROM files WHERE app_id = $1 AND status <> 'deleted' LIMIT $3 FOR UPDATE))`, id, now, limit)
+	if err != nil || n > 0 {
+		return int(n), err
+	}
+	for _, table := range []string{"uploaders", "purpose_totals", "upload_days"} {
+		//nolint:gosec // table is one of three constants
+		n, err := s.exec(ctx, "DELETE FROM "+table+" WHERE ctid = ANY (ARRAY(SELECT ctid FROM "+table+" WHERE app_id = $1 LIMIT $2))", id, limit)
+		if err != nil || n > 0 {
+			return int(n), err
+		}
+	}
+	return 0, nil
+}
+
 // PurposesUsed implements settings.Store. It steps through the index of files by
 // purpose, of which there are few, rather than reading every file.
 func (s Settings) PurposesUsed(ctx context.Context, app string) ([]string, error) {

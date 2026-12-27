@@ -9,14 +9,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/luminyra/crate/internal/application/settings"
 	"github.com/luminyra/dove"
 	dovenats "github.com/luminyra/dove/nats"
+	"github.com/luminyra/ioc"
 	"github.com/luminyra/obs/oteldove"
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/ward/event"
 	ward "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/ward/sdk/apps"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -26,10 +29,23 @@ type eraser interface {
 	UploaderDeleted(ctx context.Context, app, uploader string) error
 }
 
-// deletions act on the users and machines that ward deleted. One that is gone
-// never comes back, so neither a repeated event nor the order matters.
-func deletions(e eraser) ward.Events {
+// appGone handles ward's event of a deleted app.
+type appGone func(ctx context.Context, m event.Message[event.AppData]) error
+
+// emptyBatch is how many rows of a deleted app change at a time.
+const emptyBatch = 500
+
+// newAppGone deletes an app, once ward says itself that it is gone.
+func newAppGone(c *ioc.Container) appGone {
+	set := c.Need[*settings.Service]()
+	return c.Need[*apps.Directory]().WhenDeleted(func(ctx context.Context, app string) error { return set.AppGone(ctx, app, emptyBatch) }, c.Need[*slog.Logger]())
+}
+
+// deletions act on the users, machines and apps that ward deleted. One that is
+// gone never comes back, so neither a repeated event nor the order matters.
+func deletions(e eraser, gone appGone) ward.Events {
 	return ward.Events{
+		App: gone,
 		User: func(ctx context.Context, m event.Message[event.UserData]) error {
 			if m.Type != event.UserDeleted {
 				return nil
@@ -45,19 +61,19 @@ func deletions(e eraser) ward.Events {
 	}
 }
 
-// eventConsumers consume user.deleted and machine.deleted, each through a
-// durable that all replicas share. While ward's stream is missing, crate serves
+// eventConsumers consume user.deleted, machine.deleted and app.deleted, each
+// through a durable that all replicas share. While ward's stream is missing, crate serves
 // on without them and subscribes once it is there.
-func eventConsumers(cfg WardEvents, js jetstream.JetStream, e eraser, ins *telemetry.Instruments, logger *slog.Logger) ([]srv.Component, error) {
+func eventConsumers(cfg WardEvents, js jetstream.JetStream, e eraser, gone appGone, ins *telemetry.Instruments, logger *slog.Logger) ([]srv.Component, error) {
 	var out []srv.Component
-	for _, t := range []event.Type{event.UserDeleted, event.MachineDeleted} {
+	for _, t := range []event.Type{event.UserDeleted, event.MachineDeleted, event.AppDeleted} {
 		subject := event.Filter(cfg.SubjectPrefix, "", string(t))
 		logger := logger.With(slog.String("source", "ward events"), slog.String("subject", subject))
 		src, err := dovenats.NewSubscriber(dovenats.Config{JS: js, Stream: cfg.Stream}, dovenats.Subscription{Topic: subject, Group: cfg.Group}, dovenats.SubscriberOptions{Logger: logger})
 		if err != nil {
 			return nil, fmt.Errorf("ward.events: %w", err)
 		}
-		out = append(out, srv.Serve("ward "+string(t), ward.NewConsumer(src, deletions(e), dove.ConsumerConfig{
+		out = append(out, srv.Serve("ward "+string(t), ward.NewConsumer(src, deletions(e, gone), dove.ConsumerConfig{
 			Concurrency: 2, Logger: logger, Middleware: []dove.Middleware{oteldove.Middleware(ins)},
 			// A user's many files take a while. What a timeout cuts short goes on
 			// with the next delivery.

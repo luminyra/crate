@@ -93,7 +93,7 @@ func registerService(c *ioc.Container) {
 			return nil, srv.UsageError(err)
 		}
 		lifecycle.Check("postgres", db.Ping)
-		s := &Service{lifecycle: lifecycle, webhook: &webhook{events: deletions(service), logger: logger}, logger: logger}
+		s := &Service{lifecycle: lifecycle, webhook: &webhook{events: deletions(service, newAppGone(c)), logger: logger}, logger: logger}
 		if err := s.webhook.apply(cfg.Ward.Webhook); err != nil {
 			return nil, srv.UsageError(err)
 		}
@@ -170,7 +170,7 @@ func addNATS(c *ioc.Container, lifecycle *srv.App) error {
 		lifecycle.Add(srv.Serve("events", newEventRelay(c)))
 	}
 	if cfg.Ward.Events.Enabled {
-		consumers, err := eventConsumers(cfg.Ward.Events, js, c.Need[*files.Service](), c.Need[*telemetry.Instruments](), c.Need[*slog.Logger]())
+		consumers, err := eventConsumers(cfg.Ward.Events, js, c.Need[*files.Service](), newAppGone(c), c.Need[*telemetry.Instruments](), c.Need[*slog.Logger]())
 		if err != nil {
 			return err
 		}

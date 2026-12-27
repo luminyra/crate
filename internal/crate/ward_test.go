@@ -63,12 +63,19 @@ func (e erasures) UploaderDeleted(_ context.Context, app, uploader string) error
 	return nil
 }
 
+func (e erasures) app(ctx context.Context, m event.Message[event.AppData]) error {
+	return e.UploaderDeleted(ctx, m.Data.AppID, "")
+}
+
 // body is an event about a user or machine of the app shop.
 func body(t *testing.T, typ event.Type, id string) []byte {
 	t.Helper()
 	var data any = event.UserData{AppID: "shop", User: event.User{UserID: id}}
 	if typ == event.MachineDeleted || typ == event.MachineUpdated {
 		data = event.MachineData{AppID: "shop", Machine: event.Machine{MachineID: id}}
+	}
+	if typ == event.AppDeleted {
+		data = event.AppData{AppID: "shop"}
 	}
 	b, err := json.Marshal(event.Message[any]{Type: typ, Timestamp: time.Now(), Data: data})
 	if err != nil {
@@ -94,7 +101,7 @@ func (e erasures) next(t *testing.T, want string) {
 func TestWardEvents(t *testing.T) {
 	js := startNATS(t)
 	e := erasures{got: make(chan string, 9), fails: make(chan error, 1)}
-	consumers, err := eventConsumers(WardEvents{Stream: "WARD_EVENTS", SubjectPrefix: "ward.events", Group: "crate"}, js, e, telemetry.New(), slog.New(slog.DiscardHandler))
+	consumers, err := eventConsumers(WardEvents{Stream: "WARD_EVENTS", SubjectPrefix: "ward.events", Group: "crate"}, js, e, e.app, telemetry.New(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,13 +136,17 @@ func TestWardEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.next(t, "shop/machine_1")
+	if _, err := js.Publish(t.Context(), event.Subject("", "shop", event.AppDeleted), body(t, event.AppDeleted, "")); err != nil {
+		t.Fatal(err)
+	}
+	e.next(t, "shop/")
 }
 
 // The webhook takes what ward signed with the current secrets, and nothing when
 // it has none.
 func TestWardWebhook(t *testing.T) {
 	e := erasures{got: make(chan string, 9), fails: make(chan error, 1)}
-	h := &webhook{events: deletions(e), logger: slog.New(slog.DiscardHandler)}
+	h := &webhook{events: deletions(e, e.app), logger: slog.New(slog.DiscardHandler)}
 	shared, shop, blog := hail.NewSecret(), hail.NewSecret(), hail.NewSecret()
 	post := func(secret hail.Secret, b []byte) int {
 		t.Helper()

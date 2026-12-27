@@ -12,6 +12,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -424,6 +425,9 @@ func deletion(t testing.TB, typ wardevent.Type, app, id string) []byte {
 	if typ == wardevent.MachineDeleted {
 		data = wardevent.MachineData{AppID: app, Machine: wardevent.Machine{MachineID: id}}
 	}
+	if typ == wardevent.AppDeleted {
+		data = wardevent.AppData{AppID: app}
+	}
 	b, err := json.Marshal(wardevent.Message[any]{Type: typ, Timestamp: time.Now(), Data: data})
 	if err != nil {
 		t.Fatal(err)
@@ -530,6 +534,69 @@ func TestDeletedByWard(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the change to be told of", func() bool { return strings.Contains(e.log.String(), "takes effect after a restart") })
+}
+
+// Everything of an app goes that ward deleted, the files that outlive their
+// uploader too, and nothing of another app.
+func TestAppDeletedByWard(t *testing.T) {
+	e := start(t)
+	ctx, ada := t.Context(), unique("ada")
+	db, err := sql.Open("pgx", e.database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	left := func(app string) map[string]int {
+		t.Helper()
+		out := map[string]int{}
+		for _, table := range []string{"apps", "app_keys", "app_webhooks", "files", "uploaders", "purpose_totals", "upload_days"} {
+			if n := count("SELECT count(*) FROM "+table+" WHERE app_id = $1", app); n > 0 {
+				out[table] = n
+			}
+		}
+		return out
+	}
+	if n := count("SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND column_name = 'app_id'"); n != 7 {
+		t.Errorf("%d tables are of an app; this test knows 7", n)
+	}
+	avatar, contract := e.upload(e.token("shop", ada), "avatar", "image/png", pngOf(t, 2, 2)), e.upload(e.token("shop", ada), "contract", "application/pdf", []byte("%PDF"))
+	kept, err := e.blog.Upload(ctx, cratesdk.Upload{Uploader: ada, Purpose: "avatar", ContentType: "image/png", Size: int64(len(pngOf(t, 2, 2)))}, bytes.NewReader(pngOf(t, 2, 2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := left("blog")
+
+	// ward still has the app: nothing goes.
+	e.wardDeletes(wardevent.AppDeleted, "shop", "")
+	eventually(t, "crate to ask ward", func() bool { return strings.Contains(e.log.String(), "ward still has the app shop") })
+	if n := left("shop"); n["apps"] != 1 || n["files"] != 2 || !e.stored("shop", avatar.Key) {
+		t.Fatalf("what ward still has: %v", n)
+	}
+	e.ward.delete("shop")
+	eventually(t, "the files to be removed from the storage", func() bool { return !e.stored("shop", avatar.Key) && !e.stored("shop", contract.Key) })
+	// The rows of files stay while an address to upload to may still work.
+	eventually(t, "all else to go", func() bool {
+		n := left("shop")
+		delete(n, "files")
+		return len(n) == 0 && count("SELECT count(*) FROM files WHERE app_id = 'shop' AND status <> 'deleted'") == 0
+	})
+	if a := e.call("GET", "/v1/files", e.token("shop", ada), nil, nil, nil); a.status == http.StatusOK {
+		t.Errorf("a user of the deleted app: %d %s", a.status, a.body)
+	}
+	if n := left("blog"); !maps.Equal(n, other) || !e.stored("blog", kept.Key) {
+		t.Errorf("another app has %v, of %v", n, other)
+	}
+	if n := count("SELECT count(*) FROM crate_audit WHERE stream = 'shop' AND action = 'app.delete' AND actor_id = 'ward'"); n != 1 {
+		t.Errorf("%d records of it", n)
+	}
 }
 
 // Behind quay, the caller is the one that it signed.

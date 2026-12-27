@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **When ward deletes an app, crate deletes everything of it**: its settings and keys at once, and then every file, those that outlive a deleted uploader too, from the storage as well. It hears of it over NATS with `ward.events`, through a new durable consumer of `ward.events.*.app.deleted`, or by a webhook of ward's configuration, and needs a ward that sends the event. NATS permissions that name crate's consumers need the new one. No configuration or database change is needed; apps deleted before are not found by it.
+
 ## [0.3.0] - 2026-12-27
 
 Released as `v0.3.0`.

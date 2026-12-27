@@ -203,6 +203,13 @@ func (w *fakeWard) stop(down bool) {
 	w.down = down
 }
 
+// delete has ward know an app no longer.
+func (w *fakeWard) delete(app string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.apps, app)
+}
+
 // env is a running crate with its dependencies.
 type env struct {
 	t          testing.TB

@@ -10,7 +10,7 @@ crate is the file service of the Luminyra platform. An app's users and backends 
 - **Variants of pictures.** With an [imgproxy](https://imgproxy.net), a purpose names smaller versions of its images, and clients ask for them by name. They cannot choose a transformation of their own.
 - **Apps kept apart.** Everything belongs to one [ward](https://github.com/luminyra/ward) app: files, limits, keys and events. Apps that share a pool of users never see each other's files.
 - **Limits and usage.** Each user has a daily number of uploads and bytes, counted right when many arrive at once. Backends read how much a user, or the whole app, holds.
-- **Clean.** Uploads that were never completed go, with their parts, and so do files past their retention and those of users whom ward deleted, unless the purpose keeps them.
+- **Clean.** Uploads that were never completed go, with their parts, and so do files past their retention, those of users whom ward deleted, unless the purpose keeps them, and everything of an app that ward deleted.
 - **Events.** `file.completed` and `file.deleted`, with the reason, go to NATS JetStream and, if the app asks, to its webhook. They are staged in the transaction of the change, so none is lost.
 - **A console for operators.** [`web/`](web) is a static site where people who sign in at ward see what each app stores, find a file, open it and delete it, and set up the apps, with an audit log.
 
@@ -228,7 +228,7 @@ Which apps of ward crate serves, and how, is in the database. Operators change i
 
 - **Who may change it.** An operator with one of `console.settings_roles`. Every operator may read it, without secrets. Give the role with care: who has it can make a key for an app's backend, and read and delete any file of the app with it, unrecorded.
 - **Two at a time.** What was read has a `revision`, which a save gives back. When somebody saved meanwhile, it fails with `CRATE_SETTINGS_CHANGED`: read it again. A revision never comes back, not even when something was deleted and set up anew.
-- **Turned off,** an app's backends and users are refused with `CRATE_UNKNOWN_APP`, and its webhook gets nothing, not even later. Its files stay, are cleaned up, and go with those who uploaded them. An address of a file that was given out before works until it expires, as [when someone loses access](#who-may-download). Only an app that nobody ever uploaded to can be deleted.
+- **Turned off,** an app's backends and users are refused with `CRATE_UNKNOWN_APP`, and its webhook gets nothing, not even later. Its files stay, are cleaned up, and go with those who uploaded them. An address of a file that was given out before works until it expires, as [when someone loses access](#who-may-download). Here, only an app that nobody ever uploaded to can be deleted; [when ward deletes an app](#behind-quay-with-ward), everything of it goes.
 - **What cannot be used,** as after a change of the database by hand, holds back nothing else. An app or a webhook goes on as it was, and the answers say so in `problem`. A crate that starts with it has nothing from before: it refuses the app with `CRATE_APP_UNUSABLE` (503), deletes no files of its deleted users until it knows which stay, and keeps the events of a webhook until it can send them. Saving again repairs it.
 - **Internal networks are out of reach.** crate posts webhooks only to public addresses, and checks the address that a name resolves to when it connects. For an app on a network of your own, list that network in the configuration file, which operators cannot change: `webhooks.allow_networks = ["10.1.2.0/24"]`.
 - **The storage stays in the file.** Its address and credentials are not for operators: with others, no file could be read, and the credentials may open more than crate's buckets. The file lists the buckets, and operators choose among them.
@@ -252,10 +252,12 @@ They can be used and replaced, but not read back: an answer has the end of one, 
 
 **In ward**, crate needs no client, and a secret key only for `crate user delete`. It reads ward's public keys, from `<auth.issuer>/.well-known/jwks.json` or `auth.jwks_url`; with `[discovery]`, `disc:///ward-http/.well-known/jwks.json` finds ward in Consul. [Add each ward app](#apps) by its ID. Then let crate hear of deleted users and machines, in one of two ways:
 
-- **NATS.** ward publishes to the `WARD_EVENTS` stream when its `nats.url` is set. Point it at crate's NATS and set `ward.events.enabled = true`. crate's replicas share two durable consumers of `ward.events.*.user.deleted` and `ward.events.*.machine.deleted`. An event whose handling fails is delivered again until it succeeds.
+- **NATS.** ward publishes to the `WARD_EVENTS` stream when its `nats.url` is set. Point it at crate's NATS and set `ward.events.enabled = true`. crate's replicas share three durable consumers of `ward.events.*.user.deleted`, `ward.events.*.machine.deleted` and `ward.events.*.app.deleted`. An event whose handling fails is delivered again until it succeeds.
 - **Webhook.** Add a webhook to the app in ward for `user.deleted` and `machine.deleted`, at `http://<crate>:9100/hooks/ward` on the internal listener, and list its secret in `ward.webhook.secrets`, or in `ward.webhook.app_secrets` for one app. A change of these secrets takes effect without a restart.
 
 Without either, crate says so in the log at start, and the files of deleted users stay.
+
+**When ward deletes an app**, with `app.deleted`, crate asks ward whether the app is gone, and then deletes everything of it: first the app with its keys, webhook and settings, so that from then on nothing of it is served, and then every file, those of purposes with `keepDeleted` too, which the clean-up removes from the storage. No event tells of them, as the app has no backend left. The audit log has it as `app.delete` by `ward`. The event comes over NATS, and to a webhook of ward's own configuration, whose secret goes in `ward.webhook.secrets`; the app's own webhook at ward cannot hear of it.
 
 **Deletions that crate missed**, as in an outage longer than ward keeps its events or because crate is newer than the deletion, `crate user delete` finds, also while crate runs:
 
