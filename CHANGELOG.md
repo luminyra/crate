@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-30
+
+Released as `v0.5.1`.
+
+### Changed
+
+- Use shared Consul configuration and scope console CORS to admin paths.
+- Apply operator authentication to admin RPCs with verified Ward users.
+
 ## [0.5.0, api 0.2.1, sdk 0.2.1] - 2026-12-29
 
 Released as `v0.5.0`, `api/v0.2.1`, `sdk/v0.2.1`.
