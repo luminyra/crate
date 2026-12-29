@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
-	"os"
 	"syscall"
 	"time"
 
@@ -261,19 +260,8 @@ func Decode(data []byte, v any) error { return toml.Unmarshal(data, v) }
 // CRATE_CONSUL_KEY is set, then the file that -config or CRATE_CONFIG names,
 // then CRATE_ variables; and the triggers that reload it besides SIGHUP.
 func Program(lookup func(string) (string, bool)) (conf.Program, []conf.Trigger) {
-	if lookup == nil {
-		lookup = os.LookupEnv
-	}
 	program := conf.Program{Name: "crate", Decode: Decode, Keys: "toml", Env: true, Lookup: lookup}
-	key, ok := lookup("CRATE_CONSUL_KEY")
-	if !ok || key == "" {
-		return program, nil
-	}
-	kv := consul.KVConfig{Key: key}
-	kv.Addr, _ = lookup("CRATE_CONSUL_ADDR")
-	kv.Token, _ = lookup("CRATE_CONSUL_TOKEN")
-	program.Sources = []conf.Source{consul.KV(kv, Decode)}
-	return program, []conf.Trigger{consul.Changes(kv)}
+	return consul.WithKVFromEnv(program)
 }
 
 // Load reads and validates the configuration once, for crate check.
