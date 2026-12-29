@@ -6,6 +6,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0, api 0.2.1, sdk 0.2.1] - 2026-12-29
+
+Released as `v0.5.0`, `api/v0.2.1`, `sdk/v0.2.1`.
+
+### Dependencies
+
+- [`crate`](https://github.com/luminyra/crate/compare/v0.4.0...v0.5.0) updates its Go module dependencies, including `obs/otelcask v0.1.6`, `veto v0.4.1`, `wake v0.4.0`.
+- [`api`](https://github.com/luminyra/crate/compare/api/v0.2.0...api/v0.2.1) updates its Go module dependencies, including `trans/rest v0.7.1`.
+- [`sdk`](https://github.com/luminyra/crate/compare/sdk/v0.2.0...sdk/v0.2.1) updates its Go module dependencies, including `resil v0.8.1`.
+
 ### Removed
 
 - **Breaking:** `scripts/upgrade-v0.1.0.sql`, which converted a v0.1.0 database once. v0.4.0 is the last version with it: to keep a v0.1.0 database, upgrade to v0.4.0 first, by [its instructions](https://github.com/luminyra/crate/blob/v0.4.0/README.md#moving-apps-out-of-the-file), then to this version. `crate import`, the migrations and databases of v0.4.0 are unchanged.
