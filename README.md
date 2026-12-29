@@ -414,17 +414,9 @@ crate reads the configuration again on `SIGHUP`, and when the Consul key changes
 
 ### Moving apps out of the file
 
-Up to v0.1.0 the apps were in the configuration file as `[[apps]]`. Keep that file as `old.toml`. Write `crate.toml` with `[secrets]` and without `[[apps]]`, `ward.secret_keys` and `webhooks.allow_private_networks`. For an empty database, skip straight to the import.
+Up to v0.1.0 the apps were in the configuration file as `[[apps]]`. Keep that file as `old.toml`. Write `crate.toml` with `[secrets]` and without `[[apps]]`, `ward.secret_keys` and `webhooks.allow_private_networks`. The import also creates the tables of an empty database.
 
-**To keep a v0.1.0 database**, stop all replicas and back up the database and configuration. Check the effective `storage.bucket` of the old deployment, including overrides. Set `OLD_BUCKET` to that exact name and keep the same bucket and endpoint in `crate.toml`. If you cannot verify that a single bucket holds the files, stop here. The database has no record of the bucket and the script cannot check the storage.
-
-From the crate directory, run the [one-time upgrade](scripts/upgrade-v0.1.0.sql) with `psql` connected to the same database and schema as `crate.toml`. It checks the completed v0.1.0 migration and refuses a second run.
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -v old_bucket="$OLD_BUCKET" -f scripts/upgrade-v0.1.0.sql
-```
-
-The transaction assigns the bucket to every file and rebuilds the file and byte totals per purpose from ready files. Daily counts use the UTC day each upload started. A deleted file that was completed still counts as completed. One deleted before completion counts as abandoned. Uploads whose rows were already cleaned up are missing from historical counts and completed bytes. The uploader limits keep their existing counters.
+**To keep a v0.1.0 database**, upgrade to v0.4.0 first, with the script and [the instructions of that version](https://github.com/luminyra/crate/blob/v0.4.0/README.md#moving-apps-out-of-the-file), then install the current version. crate no longer has the script, and refuses to start on a v0.1.0 database.
 
 Import the apps once, before starting crate. Check the preview against the old apps and the purposes still in use.
 
@@ -433,7 +425,7 @@ crate import old.toml -config crate.toml        # Says what it would move, and c
 crate import old.toml -yes -config crate.toml   # Moves it, all or nothing
 ```
 
-The keys of backends go on working. Names stay behind, since crate shows what ward calls an app. If the import fails after the upgrade, fix the configuration and retry the import alone. Verify the file counts and bucket before resuming traffic. To roll back before serving writes, restore the backup and the old configuration together.
+The keys of backends go on working. Names stay behind, since crate shows what ward calls an app. If the import fails, fix the configuration and run it again.
 
 There is one kind of key. Whatever a backend may do with files, every backend of the app may do; run separate ward apps if that is too much.
 

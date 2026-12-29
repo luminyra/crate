@@ -6,13 +6,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** `scripts/upgrade-v0.1.0.sql`, which converted a v0.1.0 database once. v0.4.0 is the last version with it: to keep a v0.1.0 database, upgrade to v0.4.0 first, by [its instructions](https://github.com/luminyra/crate/blob/v0.4.0/README.md#moving-apps-out-of-the-file), then to this version. `crate import`, the migrations and databases of v0.4.0 are unchanged.
+
 ## [0.4.0] - 2026-12-28
 
 Released as `v0.4.0`.
 
 ### Added
 
-- The [one-time upgrade](README.md#moving-apps-out-of-the-file) keeps files and upload records from v0.1.0. Verify the original bucket before running it.
+- The [one-time upgrade](https://github.com/luminyra/crate/blob/v0.4.0/README.md#moving-apps-out-of-the-file) keeps files and upload records from v0.1.0. Verify the original bucket before running it.
 - **When ward deletes an app, crate deletes everything of it**: its settings and keys at once, and then every file, those that outlive a deleted uploader too, from the storage as well. It hears of it over NATS with `ward.events`, through a new durable consumer of `ward.events.*.app.deleted`, or by a webhook of ward's configuration, and needs a ward that sends the event. NATS permissions that name crate's consumers need the new one. No configuration or database change is needed; apps deleted before are not found by it.
 
 ### Changed
