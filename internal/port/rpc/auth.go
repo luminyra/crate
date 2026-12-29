@@ -176,5 +176,5 @@ func Middleware(auth *Auth, operators *Operators, logger *slog.Logger) []mw.Serv
 	if operators == nil {
 		return apps
 	}
-	return []mw.Server{split(operators.middleware(logger), apps)}
+	return []mw.Server{mw.UnaryService(adminPrefix, operators.middleware(logger), apps, errNotOperator)}
 }
