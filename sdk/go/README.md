@@ -23,7 +23,7 @@ import crate "github.com/luminyra/crate/sdk"
 
 An empty `AppID` takes the events of every app and says nothing about it: over a webhook or a consumer that several apps share, always set it. With a wrong one every event is logged, acknowledged and dropped, and does not come again: compare it with the app's ID at ward.
 
-The event types are in [`github.com/luminyra/crate/event`](../event).
+The event types are in [`github.com/luminyra/crate/event`](../../event).
 
 ```go
 client, err := crate.Dial(crate.ClientConfig{Address: "crate.internal:9090", Key: os.Getenv("CRATE_KEY")})
@@ -56,11 +56,11 @@ The same event may arrive twice with the same ID: drop one already handled. When
 
 ## License
 
-[MIT](../LICENSE)
+[MIT](../../LICENSE)
 
 ## Browser uploads
 
-The [`sdk/web`](web) package provides `@luminyra/crate-upload` for browser and
+The [`sdk/typescript/web`](../typescript/web) package provides `@luminyra/crate-upload` for browser and
 Electron clients. It accepts an upload session from the application's API,
 sends parts directly to their short-lived storage addresses, reports progress,
 retries transient failures, supports cancellation and resume, and calls

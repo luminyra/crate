@@ -16,9 +16,9 @@ crate is the file service of the Luminyra platform. An app's users and backends 
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/crate/cover-v2.webp" alt="Colored brushstrokes surround a wooden shipping crate holding a teal bundle on a low platform." width="640"></p>
 
-**Client SDKs** · [TypeScript](clients/typescript) · [Swift](clients/apple) · [Kotlin](clients/android) · [Browser upload helper](sdk/web)
+**Client SDKs** · [TypeScript](sdk/typescript) · [Swift](sdk/swift) · [Kotlin](sdk/kotlin) · [Browser upload helper](sdk/typescript/web)
 
-Use these clients for multipart uploads, downloads and file management. Keep application secrets on the backend with the [Go SDK](sdk).
+Use these clients for multipart uploads, downloads and file management. Keep application secrets on the backend with the [Go SDK](sdk/go).
 
 ## Contents
 
@@ -34,7 +34,7 @@ Released as v0.x. The configuration, the API and the error codes may still chang
 | `github.com/luminyra/crate` | The service |
 | [`github.com/luminyra/crate/api`](api) | The protobuf API and its Go bindings |
 | [`github.com/luminyra/crate/event`](event) | The events crate sends, for services that decode them without the SDK or gRPC |
-| [`github.com/luminyra/crate/sdk`](sdk) | The Go client and event receivers for backends, package `crate` |
+| [`github.com/luminyra/crate/sdk`](sdk/go) | The Go client and event receivers for backends, package `crate` |
 
 ## Quick start
 
@@ -194,7 +194,7 @@ crate knows who uploaded a file and what for, but not where its key went: into a
 | `file.completed` | An upload was completed | The file |
 | `file.deleted` | A completed file was deleted | The file, `deleteTime` and `reason`: `uploader`, `backend`, `operator` (in [the console](#the-console)), `expired` (its retention) or `uploader_deleted` |
 
-Nothing tells of an upload that was never completed. With `events.enabled`, crate publishes them to NATS JetStream on `crate.events.<app>.<type>` in the `CRATE_EVENTS` stream, which it creates. Each message has the headers `Crate-Event-Type`, `Crate-App-Id` and `Crate-Uploader` besides dove's `Dove-Id`, the event's ID, and `Dove-Key`, which keeps the events of a file in order. An app's `webhook` gets them signed as [Standard Webhooks](https://www.standardwebhooks.com), all or those in `webhook.events`, and tried again for `webhooks.lifetime`. An event may arrive twice, with the same ID. The types are in [`github.com/luminyra/crate/event`](event), and the [SDK](sdk) receives both ways.
+Nothing tells of an upload that was never completed. With `events.enabled`, crate publishes them to NATS JetStream on `crate.events.<app>.<type>` in the `CRATE_EVENTS` stream, which it creates. Each message has the headers `Crate-Event-Type`, `Crate-App-Id` and `Crate-Uploader` besides dove's `Dove-Id`, the event's ID, and `Dove-Key`, which keeps the events of a file in order. An app's `webhook` gets them signed as [Standard Webhooks](https://www.standardwebhooks.com), all or those in `webhook.events`, and tried again for `webhooks.lifetime`. An event may arrive twice, with the same ID. The types are in [`github.com/luminyra/crate/event`](event), and the [SDK](sdk/go) receives both ways.
 
 ## The console
 
@@ -391,7 +391,7 @@ handler, err := crate.Webhook{Secrets: []string{secret}, Events: crate.Events{
 }}.Handler()
 ```
 
-See [sdk](sdk).
+See [sdk](sdk/go).
 
 ## Configuration
 

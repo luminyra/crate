@@ -45,7 +45,7 @@ func example(baseURL: URL, token: @escaping Crate.AccessToken) async throws {
 三端共用[同一个生成器](../typescript/tool/generate.mjs)。使用 Node.js 在仓库根目录执行以下操作，应用构建无须 Node.js。
 
 ```sh
-cd clients/typescript
+cd sdk/typescript
 npm ci
 npm run generate
 ```

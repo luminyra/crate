@@ -6,7 +6,7 @@ Browser ES modules with TypeScript declarations and no runtime dependencies.
 ## Install from source
 
 With Node 22 or later, run `npm ci`, `npm test` and `npm pack` in
-`clients/typescript`. In your application install the resulting archive.
+`sdk/typescript`. In your application install the resulting archive.
 
 ```sh
 npm install /path/to/luminyra-crate-0.1.0.tgz
@@ -35,7 +35,7 @@ await transfer.sendSession(blob, session, {
 const file = await crate.completeUpload({ key }, signal)
 ```
 
-Install the separate [@luminyra/crate-upload](../../sdk/web/README.md)
+Install the separate [@luminyra/crate-upload](web/README.md)
 package for Blob transfer, progress and retries. Pass the whole two-part
 `app/file` key to Crate. Signed storage URLs are short-lived secrets. Never
 send a bearer token to storage. Complete only after transfer succeeds.
@@ -60,7 +60,7 @@ decimal strings for 64-bit integers, Base64 bytes, enum names and timestamp
 strings. Path fields are required. The server enforces business rules.
 
 Review access and HTTP bindings before changing the shared user method
-list in [clients/rpc.json](../rpc.json). Run `npm run generate` after
+list in [clients/rpc.json](../../clients/rpc.json). Run `npm run generate` after
 changing this list or the service's [protobuf contracts](../../api/proto).
 The [generator](tool/generate.mjs) is the same file in every service.
 Change it in [luminyra/.github](https://github.com/luminyra/.github/blob/main/clients/generate.mjs)
@@ -83,4 +83,4 @@ const file = await uploadResumable(crate, {
 clearSnapshot()
 ```
 
-Use the existing [browser transfer package](../../sdk/web) for signed PUTs and retries. Scope the saved checkpoint to the app, user and draft. Persist snapshots synchronously and clear after completion. They contain the file key, metadata, SHA-256, part layout and completed part numbers only. Re-select the same file after interruption. The adapter verifies the digest and layout, skips finished parts, obtains new addresses for gaps and retries only completion when all parts are present. Progress counts confirmed bytes, including restored parts. Abort leaves the checkpoint intact. Start over if the server has expired the pending file. The supplied SHA-256 helper buffers the Blob. For large files provide a streaming implementation returning the same Base64 digest.
+Use the existing [browser transfer package](web) for signed PUTs and retries. Scope the saved checkpoint to the app, user and draft. Persist snapshots synchronously and clear after completion. They contain the file key, metadata, SHA-256, part layout and completed part numbers only. Re-select the same file after interruption. The adapter verifies the digest and layout, skips finished parts, obtains new addresses for gaps and retries only completion when all parts are present. Progress counts confirmed bytes, including restored parts. Abort leaves the checkpoint intact. Start over if the server has expired the pending file. The supplied SHA-256 helper buffers the Blob. For large files provide a streaming implementation returning the same Base64 digest.

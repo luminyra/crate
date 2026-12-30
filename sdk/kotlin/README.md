@@ -7,7 +7,7 @@ Upload, list, download and delete the current user’s files.
 This standalone Kotlin/JVM library uses JDK 17 and Kotlin 2.5.0. Add the build in `settings.gradle.kts`, adjusting the path to your checkout.
 
 ```kotlin
-includeBuild("../crate/clients/android") { name = "luminyra-crate" }
+includeBuild("../crate/sdk/kotlin") { name = "luminyra-crate" }
 ```
 
 In the application module's `build.gradle.kts`, use the local dependency with Maven Central enabled.
@@ -56,10 +56,10 @@ Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for s
 
 ## Contract
 
-The generated [CrateClient and models](src/main/kotlin/dev/luminyra/crate/CrateClient.kt) follow ProtoJSON. Pass 64-bit integers as decimal strings. An enumeration keeps a value that this version does not know, so give every `when` an `else` branch. Review user permissions before changing the [RPC list](../rpc.json). After editing that list or the [service definitions](../../api/proto/), regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
+The generated [CrateClient and models](src/main/kotlin/dev/luminyra/crate/CrateClient.kt) follow ProtoJSON. Pass 64-bit integers as decimal strings. An enumeration keeps a value that this version does not know, so give every `when` an `else` branch. Review user permissions before changing the [RPC list](../../clients/rpc.json). After editing that list or the [service definitions](../../api/proto/), regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
 
 ```sh
-cd clients/typescript
+cd sdk/typescript
 npm ci
 npm run generate
 ```
@@ -82,4 +82,4 @@ Use an immutable input and a stable source identity such as a content hash. Scop
 
 ## Tests
 
-From the Luminyra workspace root run `tug dev run -C crate/clients/android -- gradle test`. Tests use a simulated transport and require no credentials.
+From the Luminyra workspace root run `tug dev run -C crate/sdk/kotlin -- gradle test`. Tests use a simulated transport and require no credentials.
