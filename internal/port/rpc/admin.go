@@ -15,7 +15,7 @@ import (
 	"github.com/luminyra/crate/internal/application/settings"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/wake"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

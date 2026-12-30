@@ -20,7 +20,7 @@ import (
 	"github.com/luminyra/crate/internal/application/audit"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/wake"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 	"github.com/luminyra/writ"
 )
 

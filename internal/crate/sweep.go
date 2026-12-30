@@ -8,7 +8,7 @@ import (
 	"github.com/luminyra/crate/internal/application/settings"
 	"github.com/luminyra/ioc"
 	"github.com/luminyra/wake"
-	"github.com/luminyra/ward/sdk/apps"
+	"github.com/luminyra/ward/sdk/go/apps"
 )
 
 // newSweep deletes the apps that ward deleted without crate hearing of it.

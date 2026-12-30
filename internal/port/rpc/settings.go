@@ -13,7 +13,7 @@ import (
 	"github.com/luminyra/crate/internal/application/settings"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/hail"
-	ward "github.com/luminyra/ward/sdk"
+	ward "github.com/luminyra/ward/sdk/go"
 )
 
 // The methods of AdminService about the apps, their keys and their webhooks. None of them returns a secret, but for CreateAppKey the key that it

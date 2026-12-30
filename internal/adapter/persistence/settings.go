@@ -11,7 +11,7 @@ import (
 	"github.com/luminyra/conf/stored"
 	"github.com/luminyra/crate/internal/application/settings"
 	"github.com/luminyra/crate/internal/domain/file"
-	"github.com/luminyra/ward/sdk/apps"
+	"github.com/luminyra/ward/sdk/go/apps"
 )
 
 // Settings implements settings.Store.

@@ -18,7 +18,7 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/ward/event"
-	"github.com/luminyra/ward/sdk/apps"
+	"github.com/luminyra/ward/sdk/go/apps"
 	"github.com/nats-io/nats-server/v2/server"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"

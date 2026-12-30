@@ -24,7 +24,7 @@ import (
 	adminv1 "github.com/luminyra/crate/api/gen/go/crate/admin/v1"
 	"github.com/luminyra/crate/internal/adapter/storage/s3test"
 	"github.com/luminyra/crate/internal/crate"
-	cratesdk "github.com/luminyra/crate/sdk"
+	cratesdk "github.com/luminyra/crate/sdk/go"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/seal/safe"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"

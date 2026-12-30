@@ -31,7 +31,7 @@ import (
 	"github.com/luminyra/crate/event"
 	"github.com/luminyra/crate/internal/adapter/storage/s3test"
 	"github.com/luminyra/crate/internal/crate"
-	cratesdk "github.com/luminyra/crate/sdk"
+	cratesdk "github.com/luminyra/crate/sdk/go"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/seal"
 	"github.com/luminyra/seal/safe"

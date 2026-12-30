@@ -25,7 +25,7 @@ import (
 
 	cratev1 "github.com/luminyra/crate/api/gen/go/crate/v1"
 	"github.com/luminyra/crate/event"
-	cratesdk "github.com/luminyra/crate/sdk"
+	cratesdk "github.com/luminyra/crate/sdk/go"
 	"github.com/luminyra/hail"
 	"github.com/luminyra/seal/pass"
 	wardevent "github.com/luminyra/ward/event"

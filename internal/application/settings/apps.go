@@ -11,8 +11,8 @@ import (
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/errs"
 	"github.com/luminyra/wake"
-	ward "github.com/luminyra/ward/sdk"
-	"github.com/luminyra/ward/sdk/apps"
+	ward "github.com/luminyra/ward/sdk/go"
+	"github.com/luminyra/ward/sdk/go/apps"
 )
 
 // ValidAppID reports whether id can be that of an app, which begins the names of
