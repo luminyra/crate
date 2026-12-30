@@ -52,17 +52,16 @@ suspend fun example(endpoint: String, token: suspend () -> String?, bytes: ByteA
 Choose a purpose configured for your app. For large files, supply `size` and a suspending `read(offset, length)` callback to `upload`. Read exactly one part at a time. `onProgress` reports completed bytes.
 The helper requests missing addresses and retries an expired PUT once with a new address. A failed transfer triggers best-effort cleanup. A lost completion response requires checking file state before retrying. Uploads use a separate storage client. Keep that client free of authentication interceptors and never log signed URLs.
 
-Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures can throw `IOException`. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries.
+Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures can throw `IOException`. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries. A request takes at most 30 seconds, plus the wait of a long poll, and file transfers any time. An `OkHttpClient` with a call timeout of its own keeps it.
 
 ## Contract
 
-The generated [CrateClient and models](src/main/kotlin/dev/luminyra/crate/CrateClient.kt) follow ProtoJSON. Pass 64-bit integers as decimal strings. Review user permissions before changing the [RPC list](../rpc.json). After editing that list or the [service definitions](../../api/proto/), regenerate from `clients/android`.
+The generated [CrateClient and models](src/main/kotlin/dev/luminyra/crate/CrateClient.kt) follow ProtoJSON. Pass 64-bit integers as decimal strings. An enumeration keeps a value that this version does not know, so give every `when` an `else` branch. Review user permissions before changing the [RPC list](../rpc.json). After editing that list or the [service definitions](../../api/proto/), regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
 
 ```sh
-cd tool
-npm install
+cd clients/typescript
+npm ci
 npm run generate
-npm run check
 ```
 
 Gradle uses the checked-in sources directly and does not require Node.js.

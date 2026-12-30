@@ -1,5 +1,9 @@
 {
-  "v1/crate": {
-    "FileService": "CreateUpload GetPartAddresses CompleteUpload GetDownloadURLs ListFiles DeleteFile"
+  "client": "Crate",
+  "targets": ["typescript", "swift", "kotlin"],
+  "services": {
+    "v1/crate": {
+      "FileService": "CreateUpload GetPartAddresses CompleteUpload GetDownloadURLs ListFiles DeleteFile"
+    }
   }
 }

@@ -9,7 +9,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 // Do not inherit the API client's interceptors or session for a different origin.
-private val storage by lazy { OkHttpClient().isolated() }
+private val storage by lazy { OkHttpClient().isolated(transfer = true) }
 
 /** Send a single part. The address grants access and must not be logged. */
 suspend fun putPart(part: PartAddress, bytes: ByteArray, storageClient: OkHttpClient? = null) {
@@ -22,7 +22,7 @@ suspend fun putPart(part: PartAddress, bytes: ByteArray, storageClient: OkHttpCl
         }
         request.header(name, value)
     }
-    val transport = storageClient?.isolated() ?: storage
+    val transport = storageClient?.isolated(transfer = true) ?: storage
     transport.execute(request.build()) { response, _ ->
         if (!response.isSuccessful) throw HttpError(response.code, "UPLOAD_FAILED", "Storage rejected part")
     }
@@ -152,4 +152,10 @@ private suspend fun CrateClient.sendParts(
         persist(start.copy(nextPart = number + 1))
         onProgress(offset, size)
     }
+}
+
+internal fun fileKey(key: String): String {
+    val parts = key.split('/')
+    require(parts.size == 2) { "Expected a two-part Crate file key" }
+    return parts.joinToString("/") { segment(it) }
 }
