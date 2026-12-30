@@ -34,7 +34,7 @@ Released as v0.x. The configuration, the API and the error codes may still chang
 | `github.com/luminyra/crate` | The service |
 | [`github.com/luminyra/crate/api`](api) | The protobuf API and its Go bindings |
 | [`github.com/luminyra/crate/event`](event) | The events crate sends, for services that decode them without the SDK or gRPC |
-| [`github.com/luminyra/crate/sdk`](sdk/go) | The Go client and event receivers for backends, package `crate` |
+| [`github.com/luminyra/crate/sdk/go`](sdk/go) | The Go client and event receivers for backends, package `crate` |
 
 ## Quick start
 
@@ -378,7 +378,7 @@ No service takes another's callers. The lists of the first two have the last com
 ## Go SDK
 
 ```go
-import crate "github.com/luminyra/crate/sdk"
+import crate "github.com/luminyra/crate/sdk/go"
 
 client, err := crate.Dial(crate.ClientConfig{Address: "crate.internal:9090", Key: os.Getenv("CRATE_KEY")})
 f, err := client.Upload(ctx, crate.Upload{

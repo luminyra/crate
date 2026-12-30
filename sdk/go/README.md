@@ -3,13 +3,13 @@
 What a Go backend uses [crate](https://github.com/luminyra/crate) with, without crate's server.
 
 ```sh
-go get github.com/luminyra/crate/sdk
+go get github.com/luminyra/crate/sdk/go
 ```
 
 The package is named `crate`:
 
 ```go
-import crate "github.com/luminyra/crate/sdk"
+import crate "github.com/luminyra/crate/sdk/go"
 ```
 
 | To | Use |
@@ -81,7 +81,7 @@ interceptors. TLS is on by default.
 import (
     "context"
     adminv1 "github.com/luminyra/crate/api/gen/go/crate/admin/v1"
-    "github.com/luminyra/crate/sdk/admin"
+    "github.com/luminyra/crate/sdk/go/admin"
 )
 
 func listApps(ctx context.Context, c *admin.Client, token string) (*adminv1.ListAppsResponse, error) {

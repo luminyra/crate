@@ -11,7 +11,7 @@ import (
 	"time"
 
 	adminv1 "github.com/luminyra/crate/api/gen/go/crate/admin/v1"
-	"github.com/luminyra/crate/sdk/admin"
+	"github.com/luminyra/crate/sdk/go/admin"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"

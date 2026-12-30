@@ -1,5 +1,5 @@
 // Package admin calls crate's operator API from a trusted Go backend.
-// For app-scoped operations use github.com/luminyra/crate/sdk.
+// For app-scoped operations use github.com/luminyra/crate/sdk/go.
 package admin
 
 import (

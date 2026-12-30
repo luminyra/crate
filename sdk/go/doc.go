@@ -12,5 +12,5 @@
 //
 // The package is named crate and its path ends in sdk, so import it by name:
 //
-//	import crate "github.com/luminyra/crate/sdk"
+//	import crate "github.com/luminyra/crate/sdk/go"
 package crate

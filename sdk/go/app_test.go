@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/luminyra/crate/event"
-	crate "github.com/luminyra/crate/sdk"
+	crate "github.com/luminyra/crate/sdk/go"
 	"github.com/luminyra/dove"
 	"github.com/luminyra/resil"
 )

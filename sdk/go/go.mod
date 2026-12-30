@@ -1,4 +1,4 @@
-module github.com/luminyra/crate/sdk
+module github.com/luminyra/crate/sdk/go
 
 go 1.27
 

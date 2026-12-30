@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"github.com/luminyra/crate/event"
-	crate "github.com/luminyra/crate/sdk"
+	crate "github.com/luminyra/crate/sdk/go"
 )
 
 func ExampleClient_Upload() {

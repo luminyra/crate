@@ -20,7 +20,7 @@ import (
 
 	cratev1 "github.com/luminyra/crate/api/gen/go/crate/v1"
 	"github.com/luminyra/crate/event"
-	crate "github.com/luminyra/crate/sdk"
+	crate "github.com/luminyra/crate/sdk/go"
 	"github.com/luminyra/disc"
 	"github.com/luminyra/dove"
 	"github.com/luminyra/hail"
