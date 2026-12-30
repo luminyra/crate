@@ -57,3 +57,12 @@ The same event may arrive twice with the same ID: drop one already handled. When
 ## License
 
 [MIT](../LICENSE)
+
+## Browser uploads
+
+The [`sdk/web`](web) package provides `@luminyra/crate-upload` for browser and
+Electron clients. It accepts an upload session from the application's API,
+sends parts directly to their short-lived storage addresses, reports progress,
+retries transient failures, supports cancellation and resume, and calls
+`CompleteUpload`. It never carries a Crate service key or makes application
+permission decisions.
