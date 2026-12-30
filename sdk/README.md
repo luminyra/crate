@@ -66,3 +66,32 @@ sends parts directly to their short-lived storage addresses, reports progress,
 retries transient failures, supports cancellation and resume, and calls
 `CompleteUpload`. It never carries a Crate service key or makes application
 permission decisions.
+
+## Operator API (`sdk/admin`)
+
+`Admin` covers the console's apps, file oversight, user storage and audit. The server checks the operator's roles. Use `crate.Client.Files` and the original upload and download helpers with `crate_sk_` for one app's file operations. The server registers this service only when its console is configured. Use the operator's Ward access token for that console app.
+
+Import the [admin subpackage](admin) in a trusted Go backend from a revision
+that includes it. Keep credentials off the frontend. Dial once, share the
+connection across requests and call `Close` at shutdown. Use `Connect` with
+`rpc.ClientOptions` for service discovery (`disc:///crate`), custom TLS or
+interceptors. TLS is on by default.
+
+```go
+import (
+    "context"
+    adminv1 "github.com/luminyra/crate/api/gen/go/crate/admin/v1"
+    "github.com/luminyra/crate/sdk/admin"
+)
+
+func listApps(ctx context.Context, c *admin.Client, token string) (*adminv1.ListAppsResponse, error) {
+    return c.Admin.ListApps(admin.AsOperator(ctx, token), &adminv1.ListAppsRequest{})
+}
+```
+
+Create `c` with `admin.Dial(admin.ClientConfig{Address: "crate.example.org:9090"})`
+and check the error. Pass a context with a deadline and the raw token without
+`Bearer `. Calls replace outgoing authorization and remove delegated identities.
+A missing or malformed credential returns `admin.ErrOperatorToken` locally.
+The server authenticates the operator and enforces permissions. Use
+`c.Admin.GetOperator` to read the caller's role before showing controls.
