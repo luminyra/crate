@@ -19,6 +19,10 @@ password=$(openssl rand -hex 24)
 printf '%s\n' "$password" > "$scratch/postgres-password"
 chmod 644 "$scratch/postgres-password"
 cat > "$scratch/compose.yaml" <<YAML
+services:
+  # Only PostgreSQL runs here. Do not load the developer's imgproxy credentials.
+  imgproxy:
+    env_file: !reset []
 secrets:
   postgres_password:
     file: $scratch/postgres-password
