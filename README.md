@@ -16,6 +16,10 @@ crate is the file service of the Luminyra platform. An app's users and backends 
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/crate/cover-v2.webp" alt="Colored brushstrokes surround a wooden shipping crate holding a teal bundle on a low platform." width="640"></p>
 
+**Client SDKs** · [TypeScript](clients/typescript) · [Swift](clients/apple) · [Kotlin](clients/android) · [Browser upload helper](sdk/web)
+
+Use these clients for multipart uploads, downloads and file management. Keep application secrets on the backend with the [Go SDK](sdk).
+
 ## Contents
 
 - [Status](#status) · [Quick start](#quick-start) · [Uploading](#uploading) · [Downloading](#downloading) · [Who may download](#who-may-download) · [Purposes](#purposes) · [Variants](#variants)

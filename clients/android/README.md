@@ -1,0 +1,86 @@
+# Crate for Kotlin and Android
+
+Upload, list, download and delete the current user’s files.
+
+## Local integration
+
+This standalone Kotlin/JVM library uses JDK 17 and Kotlin 2.5.0. Add the build in `settings.gradle.kts`, adjusting the path to your checkout.
+
+```kotlin
+includeBuild("../crate/clients/android") { name = "luminyra-crate" }
+```
+
+In the application module's `build.gradle.kts`, use the local dependency with Maven Central enabled.
+
+```kotlin
+dependencies {
+    implementation("dev.luminyra:luminyra-crate:local")
+}
+```
+
+For Android, OkHttp 5.5.1 requires compile SDK 37 or newer. We tested the following single-module setup with SDK 37.1. If your root project already selects Kotlin 2.5.0, keep that setting. Otherwise, the `apply false` declaration updates the Kotlin compiler used by Android Gradle Plugin 9.5.3 so it can read the SDK's metadata.
+
+```kotlin
+plugins {
+    id("com.android.application") version "9.5.3"
+    kotlin("jvm") version "2.5.0" apply false
+}
+
+android {
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
+    defaultConfig { minSdk = 24 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+```
+
+Android apps need `android.permission.INTERNET`. Use the HTTPS endpoint for your deployment. Cleartext is allowed only on loopback. The suspending token provider supplies the current user access token without a Bearer prefix. Never embed service keys in an app.
+
+```kotlin
+import dev.luminyra.crate.*
+
+suspend fun example(endpoint: String, token: suspend () -> String?, bytes: ByteArray): File {
+    val client = CrateClient(endpoint, token)
+    return client.upload(CreateUploadRequest(
+        purpose = "docs", name = "note.txt", contentType = "text/plain"
+    ), bytes)
+}
+```
+
+Choose a purpose configured for your app. For large files, supply `size` and a suspending `read(offset, length)` callback to `upload`. Read exactly one part at a time. `onProgress` reports completed bytes.
+The helper requests missing addresses and retries an expired PUT once with a new address. A failed transfer triggers best-effort cleanup. A lost completion response requires checking file state before retrying. Uploads use a separate storage client. Keep that client free of authentication interceptors and never log signed URLs.
+
+Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures can throw `IOException`. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries.
+
+## Contract
+
+The generated [CrateClient and models](src/main/kotlin/dev/luminyra/crate/CrateClient.kt) follow ProtoJSON. Pass 64-bit integers as decimal strings. Review user permissions before changing the [RPC list](../rpc.json). After editing that list or the [service definitions](../../api/proto/), regenerate from `clients/android`.
+
+```sh
+cd tool
+npm install
+npm run generate
+npm run check
+```
+
+Gradle uses the checked-in sources directly and does not require Node.js.
+
+## Resuming a transfer
+
+```kotlin
+val file = client.uploadResumable(
+    request, scope = profileScope, sourceId = contentHash,
+    checkpoint = loadCheckpoint(), save = { saveCheckpoint(it) },
+    onProgress = { sent, total -> reportBytes(sent, total) },
+) { offset, length -> readExactly(offset, length) }
+```
+
+Use an immutable input and a stable source identity such as a content hash. Scope the checkpoint to the server, app and account. Provide the exact same request and identity when resuming. Only run one transfer per checkpoint. Store the serializable `UploadCheckpoint` atomically in trusted app storage. It contains file metadata and a key, never signed addresses. Each successful PUT advances the checkpoint before reporting progress. A resume reports the already accepted byte count and fetches fresh addresses for remaining parts. Parts must fit a JVM byte array.
+
+`uploadResumable` retains the pending upload on interruption, including cancellation. The server's completion window still applies. A null save clears the checkpoint after confirmed completion. If all bytes were accepted and completion is uncertain, first check the file state. Delete an abandoned pending upload explicitly with `deleteFile`.
+
+## Tests
+
+From the Luminyra workspace root run `tug dev run -C crate/clients/android -- gradle test`. Tests use a simulated transport and require no credentials.

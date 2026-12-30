@@ -1,0 +1,5 @@
+{
+  "v1/crate": {
+    "FileService": "CreateUpload GetPartAddresses CompleteUpload GetDownloadURLs ListFiles DeleteFile"
+  }
+}
