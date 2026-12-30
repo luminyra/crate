@@ -18,6 +18,7 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/srv"
 	"github.com/luminyra/ward/event"
+	"github.com/luminyra/ward/sdk/apps"
 	"github.com/nats-io/nats-server/v2/server"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -146,7 +147,7 @@ func TestWardEvents(t *testing.T) {
 // it has none.
 func TestWardWebhook(t *testing.T) {
 	e := erasures{got: make(chan string, 9), fails: make(chan error, 1)}
-	h := &webhook{events: deletions(e, e.app), logger: slog.New(slog.DiscardHandler)}
+	h := &apps.Webhook{Events: deletions(e, e.app), Logger: slog.New(slog.DiscardHandler)}
 	shared, shop, blog := hail.NewSecret(), hail.NewSecret(), hail.NewSecret()
 	post := func(secret hail.Secret, b []byte) int {
 		t.Helper()
@@ -160,13 +161,13 @@ func TestWardWebhook(t *testing.T) {
 		return w.Code
 	}
 	user := body(t, event.UserDeleted, "u1")
-	if err := h.apply(WardWebhook{}); err != nil {
+	if err := h.Apply(nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code := post(shared, user); code != http.StatusNotFound {
 		t.Errorf("without a secret: %d", code)
 	}
-	if err := h.apply(WardWebhook{Secrets: []string{shared.Encode()}, AppSecrets: map[string][]string{"shop": {shop.Encode()}, "blog": {blog.Encode()}}}); err != nil {
+	if err := h.Apply([]string{shared.Encode()}, map[string][]string{"shop": {shop.Encode()}, "blog": {blog.Encode()}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range []hail.Secret{shared, shop} {
@@ -186,7 +187,7 @@ func TestWardWebhook(t *testing.T) {
 	if code := post(shared, user); code != http.StatusInternalServerError {
 		t.Errorf("a failure: %d", code)
 	}
-	if err := h.apply(WardWebhook{Secrets: []string{"nope"}}); err == nil {
+	if err := h.Apply([]string{"nope"}, nil); err == nil {
 		t.Error("a malformed secret passes")
 	}
 }

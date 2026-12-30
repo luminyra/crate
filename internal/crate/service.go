@@ -46,7 +46,7 @@ import (
 // API server. The container closes the resources after Run returns.
 type Service struct {
 	lifecycle *srv.App
-	webhook   *webhook
+	webhook   *apps.Webhook
 	logger    *slog.Logger
 }
 
@@ -56,7 +56,7 @@ type Service struct {
 // before Run.
 func (s *Service) Watch(live *conf.Live[Config]) {
 	live.OnChange(func(_, next *Config) {
-		if err := s.webhook.apply(next.Ward.Webhook); err != nil {
+		if err := s.webhook.Apply(next.Ward.Webhook.Secrets, next.Ward.Webhook.AppSecrets); err != nil {
 			s.logger.Error("configuration not applied", slog.Any("error", err))
 			return
 		}
@@ -92,8 +92,8 @@ func registerService(c *ioc.Container) {
 			return nil, srv.UsageError(err)
 		}
 		lifecycle.Check("postgres", db.Ping)
-		s := &Service{lifecycle: lifecycle, webhook: &webhook{events: deletions(service, newAppGone(c)), logger: logger}, logger: logger}
-		if err := s.webhook.apply(cfg.Ward.Webhook); err != nil {
+		s := &Service{lifecycle: lifecycle, webhook: &apps.Webhook{Events: deletions(service, newAppGone(c)), Logger: logger}, logger: logger}
+		if err := s.webhook.Apply(cfg.Ward.Webhook.Secrets, cfg.Ward.Webhook.AppSecrets); err != nil {
 			return nil, srv.UsageError(err)
 		}
 		if !cfg.hears() {

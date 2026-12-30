@@ -3,15 +3,13 @@ package settings
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
-	"unicode/utf8"
 	"uuid"
 
 	"github.com/luminyra/conf/stored"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/wake"
+	"github.com/luminyra/ward/sdk/apps"
 )
 
 const (
@@ -20,13 +18,6 @@ const (
 	// MaxKeys bounds the keys of an app.
 	MaxKeys = 20
 )
-
-// Digest returns what is kept of a key: its SHA-256, in hex. A key is random
-// and long, so that nobody finds it from that.
-func Digest(key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:])
-}
 
 // CreateKey makes a key for the backends of an app. The key itself is in the
 // answer, and nowhere after.
@@ -40,7 +31,7 @@ type NewKey struct {
 
 // Validate checks the name.
 func (c CreateKey) Validate() error {
-	if strings.TrimSpace(c.Name) == "" || utf8.RuneCountInString(c.Name) > 64 || !utf8.ValidString(c.Name) || strings.ContainsFunc(c.Name, func(r rune) bool { return r < ' ' }) {
+	if !apps.IsKeyName(c.Name) {
 		return file.Invalid("name", "Give the key a name of up to 64 characters, such as what uses it.")
 	}
 	return nil
@@ -67,7 +58,7 @@ func (s *Service) AddKey(ctx context.Context, app, name, secret string) (Key, er
 		return Key{}, file.Invalid("name", "The app has 20 keys already. Revoke one that is no longer used.")
 	}
 	k := Key{
-		ID: uuid.NewV7().String(), App: app, Name: name, Digest: Digest(secret), Hint: stored.Hint(secret),
+		ID: uuid.NewV7().String(), App: app, Name: name, Digest: apps.KeyDigest(secret), Hint: stored.Hint(secret),
 		CreateTime: s.now(), CreatedBy: wake.OriginFrom(ctx).Actor.ID,
 	}
 	if err := s.Store.AddKey(ctx, k); err != nil {

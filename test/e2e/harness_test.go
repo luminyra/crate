@@ -167,7 +167,7 @@ type fakeWard struct {
 
 func newWard(t testing.TB, keys http.Handler) *fakeWard {
 	t.Helper()
-	w := &fakeWard{apps: map[string]string{"shop": "Shop", "blog": "", "news": "News", consoleApp: "Console"}}
+	w := &fakeWard{apps: map[string]string{"shop": "Shop", "blog": "", "news": "News", consoleApp: "Console", keptApp: "Kept"}}
 	mux := http.NewServeMux()
 	mux.Handle("GET /.well-known/jwks.json", keys)
 	mux.HandleFunc("GET /oauth2/apps", func(rw http.ResponseWriter, r *http.Request) {
@@ -226,6 +226,7 @@ type env struct {
 	config     string // the path of the configuration
 	wardHook   hail.Secret
 	ward       *fakeWard
+	sweep      time.Duration // the AppSweep of what run starts.
 }
 
 // start runs crate for the apps shop and blog, whose users ward keeps in one
@@ -418,7 +419,7 @@ func (e *env) run() {
 	started, done := make(chan map[string]net.Addr, 1), make(chan error, 1)
 	go func() {
 		o := e.options()
-		o.Started = func(a map[string]net.Addr) { started <- a }
+		o.Started, o.AppSweep = func(a map[string]net.Addr) { started <- a }, e.sweep
 		done <- crate.Run(ctx, []string{"-config", e.config}, o)
 	}()
 	select {

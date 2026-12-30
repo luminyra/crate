@@ -11,12 +11,12 @@ import (
 
 	"github.com/luminyra/crate/internal/application/console"
 	"github.com/luminyra/crate/internal/application/files"
-	"github.com/luminyra/crate/internal/application/settings"
 	"github.com/luminyra/crate/internal/domain/file"
 	"github.com/luminyra/seal/pass"
 	"github.com/luminyra/silo"
 	"github.com/luminyra/trans/rpc"
 	ward "github.com/luminyra/ward/sdk"
+	"github.com/luminyra/ward/sdk/apps"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -52,7 +52,7 @@ func (s served) Serve(app string) error {
 
 func (s served) Key(digest string) (string, bool) {
 	for app, keys := range s {
-		if slices.ContainsFunc(keys, func(k string) bool { return settings.Digest(k) == digest }) {
+		if slices.ContainsFunc(keys, func(k string) bool { return apps.KeyDigest(k) == digest }) {
 			return app, true
 		}
 	}

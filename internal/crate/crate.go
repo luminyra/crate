@@ -26,6 +26,9 @@ type Options struct {
 	// Started, when set, is called once every listener accepts, with the bound
 	// address of each: "http", "grpc" and "internal".
 	Started func(map[string]net.Addr)
+	// AppSweep is how often to look for apps that ward deleted without crate
+	// hearing of it. Zero is an hour; a test has less time.
+	AppSweep time.Duration
 }
 
 // Run serves until ctx ends. args are the command-line arguments.

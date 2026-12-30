@@ -1,6 +1,7 @@
 package crate
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"time"
@@ -35,6 +36,9 @@ func newJobs(c *ioc.Container) jobs {
 	housekeeper := c.Need[*console.Service]()
 	s.Add(oteltick.Job(ins, tick.Job{
 		Name: "crate.housekeeping", Schedule: interval(housekeepingEvery), Overlap: tick.Skip, Timeout: cleanUpTimeout, Run: housekeeper.Housekeep,
+	}))
+	s.Add(oteltick.Job(ins, tick.Job{
+		Name: "crate.deleted-apps", Schedule: interval(cmp.Or(c.Need[Options]().AppSweep, time.Hour)), Overlap: tick.Skip, Timeout: cleanUpTimeout, Run: newSweep(c).Run,
 	}))
 	return jobs{s}
 }
