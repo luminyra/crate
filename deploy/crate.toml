@@ -59,10 +59,14 @@ max_open_conns = 20
 #   Amazon S3      endpoint = "", region of the bucket
 #   Cloudflare R2  endpoint = "https://<account>.r2.cloudflarestorage.com", region = "auto"
 #   SeaweedFS, RustFS, MinIO: as here, usually with path_style = true
+#   Alibaba Cloud OSS: https://s3.oss-<region>.aliyuncs.com, region "<region>"
 [storage]
 endpoint = "http://storage:8333"
 # Where clients reach the storage, when that is not endpoint.
 public_endpoint = "http://localhost:8333"
+# Or, when a gateway passes them on to endpoint, the bucket's address there. The
+# addresses stay signed for endpoint, whose Host and path the gateway sends:
+#   public_url = "https://files.example.com/media"
 region = "us-east-1"
 bucket = "files"
 # More buckets of the same service and access key, which a purpose may use in

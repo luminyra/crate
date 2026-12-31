@@ -11,6 +11,7 @@ import (
 
 	"github.com/luminyra/crate/internal/adapter/storage"
 	"github.com/luminyra/crate/internal/adapter/storage/s3test"
+	"github.com/luminyra/crate/internal/application/files"
 	"github.com/luminyra/crate/internal/domain/file"
 )
 
@@ -123,6 +124,31 @@ func TestPublicEndpoint(t *testing.T) {
 	}
 	s3.Put(st.String(), s3test.File{ContentType: "image/png", Data: []byte("abc")})
 	if o, err := s.Head(t.Context(), st); err != nil || o.Size != 3 || o.ContentType != "image/png" {
+		t.Error(o, err)
+	}
+}
+
+// With a gateway in front of the storage, every address leads there, those of
+// parts included, and crate's own requests do not.
+func TestPublicURL(t *testing.T) {
+	s3 := s3test.New(t)
+	s := open(t, s3, func(c *storage.Config) { c.PublicURL = "https://files.example.com/media" })
+	st := state("image/png", "")
+	up, err := s.PartAddress(st, file.Part{Number: 1, Size: 3}, time.Minute)
+	down, derr := s.DownloadAddress(st, true)
+	st.UploadID = "u"
+	part, perr := s.PartAddress(st, file.Part{Number: 2, Size: 3}, time.Minute)
+	for _, a := range []files.Address{up, down, part} {
+		if !strings.HasPrefix(a.URL, "https://files.example.com/media/"+st.String()+"?") {
+			t.Error(a.URL)
+		}
+	}
+	if err != nil || derr != nil || perr != nil {
+		t.Error(err, derr, perr)
+	}
+	st.UploadID = ""
+	s3.Put(st.String(), s3test.File{ContentType: "image/png", Data: []byte("abc")})
+	if o, err := s.Head(t.Context(), st); err != nil || o.Size != 3 {
 		t.Error(o, err)
 	}
 }

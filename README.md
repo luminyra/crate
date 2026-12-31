@@ -300,6 +300,7 @@ quay checks ward's token and passes the caller on in `Identity-*` headers that i
 - **Keep it private.** crate's addresses are what lets someone read a file. The file with the key `K` of the app `A` is the object `A/K`.
 - **The access key** needs to get, put and delete objects of this bucket alone, and to create, list the parts of and abort multipart uploads. On Amazon S3 these are `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListMultipartUploadParts` and `s3:AbortMultipartUpload`, and `s3:ListBucket`, without which a missing object is reported as a refusal.
 - **More than one.** `storage.buckets` lists more buckets of the same service and access key, which a [purpose](#purposes) may use in place of `storage.bucket`, such as one with cheaper storage. Each needs what is said here. crate remembers the bucket of each file. Take none off the list that still has files, those that wait to be removed among them: crate does not start then, and says which bucket and how many files. Replicas that run meanwhile keep working for every other file. The same goes for another name in `storage.bucket`.
+- **Behind a gateway.** `storage.public_url` is the bucket's address at a gateway that passes clients on to `storage.endpoint`, for storage that only the inside of your network reaches. The addresses are signed for `storage.endpoint`: the gateway sends its `Host`, with the bucket unless `path_style` is on, drops the path of `public_url` and leaves the query and the signed headers alone. With [quay](https://github.com/luminyra/quay), use a public route with `rewrite`. It answers CORS itself. It takes neither `public_endpoint` nor `buckets`.
 - **CORS**, for browsers. List every origin of your web apps:
 
   ```json
@@ -402,7 +403,7 @@ Every setting is in [deploy/crate.toml](deploy/crate.toml), and can also be set 
 | `secrets` | The key that seals [secrets](#secrets) in the database: `key` or `key_file`, `key_id`, `previous` |
 | `auth` | ward's `issuer`, `jwks_url`, `jwks`, `leeway`, and quay's `gateway_secrets` |
 | `ward` | How crate hears of deleted users and machines: `events` or `webhook` |
-| `storage` | [The buckets](#the-bucket): `endpoint`, `public_endpoint`, `region`, `bucket`, `buckets`, `access_key_id`, `secret_access_key`, `path_style`, and the `timeout` of crate's own requests |
+| `storage` | [The buckets](#the-bucket): `endpoint`, `public_endpoint` or `public_url`, `region`, `bucket`, `buckets`, `access_key_id`, `secret_access_key`, `path_style`, and the `timeout` of crate's own requests |
 | `upload` | `ttl` (`15m`) of an address, `single_up_to` (64 MiB), `part_size` (16 MiB) and `complete_within` (`24h`) |
 | `download` | `lifetime` (`1h`) and `window` (`1h`) |
 | `imgproxy` | `url`, `key` and `salt`; off without a `url` |

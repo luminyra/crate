@@ -192,6 +192,12 @@ func (s Storage) validate() error {
 	if s.PublicEndpoint != "" && !httpURL(s.PublicEndpoint) {
 		p.Addf("public_endpoint", "must be an http or https URL")
 	}
+	if s.PublicURL != "" && s.PublicEndpoint != "" {
+		p.Addf("public_url", "cannot be set together with public_endpoint")
+	}
+	if s.PublicURL != "" && len(s.Buckets) > 0 {
+		p.Addf("public_url", "is the address of one bucket, so buckets must be empty")
+	}
 	if s.Timeout <= 0 {
 		p.Addf("timeout", "must be positive")
 	}
