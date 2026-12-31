@@ -1,7 +1,15 @@
 {
   "name": "@luminyra/crate-upload",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Browser upload client for Luminyra Crate",
+  "homepage": "https://luminyra.dev/docs/crate/",
+  "bugs": "https://github.com/luminyra/crate/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luminyra/crate.git",
+    "directory": "sdk/typescript/web"
+  },
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -11,9 +19,19 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "src"],
-  "scripts": {
-    "build": "tsc -p tsconfig.json"
+  "files": [
+    "dist",
+    "src"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
-  "license": "MIT"
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.0"
+  }
 }

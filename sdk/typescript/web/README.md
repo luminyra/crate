@@ -2,6 +2,10 @@
 
 Browser upload SDK for Crate. The application backend creates an upload session and validates business permissions. This package only transfers the Blob to the short-lived storage addresses, reports progress, retries transient failures, and confirms completion.
 
+```sh
+npm install @luminyra/crate-upload
+```
+
 ```ts
 import { CrateUploadClient } from "@luminyra/crate-upload";
 
