@@ -1,21 +1,15 @@
 package dev.luminyra.crate
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpTimeoutCapability
+import io.ktor.client.plugins.HttpTimeoutConfig
 import kotlin.test.*
 import kotlinx.coroutines.runBlocking
-import okhttp3.*
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 
 class ClientTest {
     private val base = "https://api.test/gateway"
-    private fun mock(handler: (Request) -> Response) = OkHttpClient.Builder()
-        .addInterceptor { handler(it.request()) }.build()
-
-    private fun Request.reply(json: String = "{}", status: Int = 200) = Response.Builder()
-        .request(this).protocol(Protocol.HTTP_1_1).code(status).message("test")
-        .body(json.toResponseBody()).build()
-
-    private fun Request.text() = Buffer().also { body!!.writeTo(it) }.readUtf8()
 
     @Test fun rejectServiceCredentialsBeforeTransport() = runBlocking {
         val client = mock { error("Unexpected transport call") }
@@ -27,8 +21,7 @@ class ClientTest {
 
     @Test fun readErrorDetailsAndBackoff() = runBlocking {
         val client = mock {
-            it.reply("""{"message":"slow","details":[{"reason":"LIMIT"}]}""", 429)
-                .newBuilder().header("Retry-After", "10").build()
+            Reply("""{"message":"slow","details":[{"reason":"LIMIT"}]}""", 429, "Retry-After" to "10")
         }
         val http = ServiceHttp(base, { "user" }, client)
         val error = assertFailsWith<HttpError> { http.request<Unit>("GET", "/test") }
@@ -38,44 +31,44 @@ class ClientTest {
     }
 
     @Test fun multipartStorageDoesNotInheritApiCredentials() = runBlocking {
-        val api = mutableListOf<Request>()
-        val storage = mutableListOf<Request>()
+        val api = mutableListOf<Sent>()
+        val storage = mutableListOf<Sent>()
         val client = CrateClient(base, { "user" }, mock {
             api += it
             when (api.size) {
-                1 -> it.reply("""{"file":{"key":"u/f"},"partCount":2,"partSize":"2","parts":[
+                1 -> Reply("""{"file":{"key":"u/f"},"partCount":2,"partSize":"2","parts":[
                     {"number":1,"size":"2","method":"PUT","url":"https://bucket.test/1","headers":{"X-Part":"1"}}]}""")
-                2 -> it.reply("""{"parts":[{"number":2,"offset":"2","size":"1","method":"PUT","url":"https://bucket.test/2"}]}""")
-                else -> it.reply("""{"key":"u/f","status":"FILE_STATUS_READY"}""")
+                2 -> Reply("""{"parts":[{"number":2,"offset":"2","size":"1","method":"PUT","url":"https://bucket.test/2"}]}""")
+                else -> Reply("""{"key":"u/f","status":"FILE_STATUS_READY"}""")
             }
         })
         val file = client.upload(CreateUploadRequest(purpose = "docs"), "abc".encodeToByteArray(),
-            mock { storage += it; it.reply("") })
+            mock { storage += it; Reply("") })
         assertEquals(FileStatus.FILE_STATUS_READY, file.status)
-        assertTrue(api.all { it.header("Authorization") == "Bearer user" })
-        assertTrue(storage.all { it.header("Authorization") == null && it.header("Cookie") == null })
-        assertEquals("1", storage.first().header("X-Part"))
-        assertEquals(listOf("ab", "c"), storage.map { it.text() })
+        assertTrue(api.all { it.headers["Authorization"] == "Bearer user" })
+        assertTrue(storage.all { it.headers["Authorization"] == null && it.headers["Cookie"] == null })
+        assertEquals("1", storage.first().headers["X-Part"])
+        assertEquals(listOf("ab", "c"), storage.map { it.body })
         assertEquals("/gateway/v1/files/u/f:complete", api.last().url.encodedPath)
-        assertEquals("""{"numbers":[2]}""", api[1].text())
+        assertEquals("""{"numbers":[2]}""", api[1].body)
     }
 
     @Test fun resumeOnlyTheMissingPartsAndIsolateSources() = runBlocking {
-        val api = mutableListOf<Request>()
+        val api = mutableListOf<Sent>()
         val client = CrateClient(base, { "user" }, mock {
             api += it
             when (api.size) {
-                1 -> it.reply("""{"file":{"key":"u/a"},"partCount":2,"partSize":"2","parts":[
+                1 -> Reply("""{"file":{"key":"u/a"},"partCount":2,"partSize":"2","parts":[
                     {"number":1,"size":"2","method":"PUT","url":"https://bucket.test/1"},
                     {"number":2,"size":"1","offset":"2","method":"PUT","url":"https://bucket.test/old"}]}""")
-                2 -> it.reply("""{"parts":[{"number":2,"offset":"2","size":"1","method":"PUT","url":"https://bucket.test/fresh"}]}""")
-                else -> it.reply("""{"key":"u/a"}""")
+                2 -> Reply("""{"parts":[{"number":2,"offset":"2","size":"1","method":"PUT","url":"https://bucket.test/fresh"}]}""")
+                else -> Reply("""{"key":"u/a"}""")
             }
         })
         val puts = mutableListOf<String>()
         val bucket = mock {
             puts += it.url.encodedPath
-            it.reply("", if (it.url.encodedPath == "/old") 503 else 200)
+            Reply("", if (it.url.encodedPath == "/old") 503 else 200)
         }
         val input = CreateUploadRequest(size = "3")
         var saved: UploadCheckpoint? = null
@@ -93,7 +86,7 @@ class ClientTest {
         assertNull(saved)
         assertEquals(listOf("/1", "/old", "/fresh"), puts)
         assertEquals(listOf(2L, 2L, 3L), progress)
-        assertEquals("""{"numbers":[2]}""", api[1].text())
+        assertEquals("""{"numbers":[2]}""", api[1].body)
     }
 
     @Test fun completedPartsAreKeptIfCompletionResponseIsLost() = runBlocking {
@@ -102,7 +95,7 @@ class ClientTest {
         val requests = mutableListOf<String>()
         val client = CrateClient(base, { "user" }, mock {
             requests += it.url.encodedPath
-            it.reply("{}", 503)
+            Reply("{}", 503)
         })
         assertFailsWith<HttpError> {
             client.uploadResumable(input, "p", "s", saved, save = { saved = it }) { _, _ -> error("No read") }
@@ -112,19 +105,19 @@ class ClientTest {
     }
 
     @Test fun expiredSinglePartResignsOnceWithoutRereading() = runBlocking {
-        val requests = mutableListOf<Request>()
+        val requests = mutableListOf<Sent>()
         val client = CrateClient(base, { "user" }, mock {
             requests += it
             when (requests.size) {
-                1 -> it.reply("""{"file":{"key":"u/a"},"partCount":1,"partSize":"1","parts":[
+                1 -> Reply("""{"file":{"key":"u/a"},"partCount":1,"partSize":"1","parts":[
                     {"number":1,"size":"1","method":"PUT","url":"https://bucket.test/old"}]}""")
-                2 -> it.reply("""{"parts":[{"number":1,"size":"1","method":"PUT","url":"https://bucket.test/new"}]}""")
-                else -> it.reply("""{"key":"u/a"}""")
+                2 -> Reply("""{"parts":[{"number":1,"size":"1","method":"PUT","url":"https://bucket.test/new"}]}""")
+                else -> Reply("""{"key":"u/a"}""")
             }
         })
         var reads = 0
         val progress = mutableListOf<Long>()
-        val storage = mock { it.reply("", if (it.url.encodedPath == "/old") 403 else 200) }
+        val storage = mock { Reply("", if (it.url.encodedPath == "/old") 403 else 200) }
         client.uploadResumable(CreateUploadRequest(size = "1"), "p", "s", storageClient = storage,
             save = {}, onProgress = { sent, _ -> progress += sent }) { _, length ->
             reads++
@@ -132,7 +125,22 @@ class ClientTest {
         }
         assertEquals(1, reads)
         assertEquals(listOf(1L), progress)
-        assertEquals("""{"numbers":[1]}""", requests[1].text())
+        assertEquals("""{"numbers":[1]}""", requests[1].body)
         assertEquals(3, requests.size)
+    }
+
+    @Test fun limitsRequestsButNotTransfers() = runBlocking {
+        val limits = mutableListOf<Long?>()
+        val client = HttpClient(MockEngine {
+            limits += it.getCapabilityOrNull(HttpTimeoutCapability)?.requestTimeoutMillis
+            respond("{}")
+        })
+        val http = ServiceHttp(base, { "user" }, client)
+        http.request<Unit>("GET", "/test")
+        http.request<Unit>("GET", "/test", waitMs = 60_000)
+        http.request<ByteArray>("GET", "/test", transfer = true)
+        putPart(PartAddress(1, size = "1", method = "PUT", url = "https://bucket.test/1"), ByteArray(1), client)
+        val unlimited = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+        assertEquals(listOf<Long?>(30_000, 90_000, unlimited, unlimited), limits)
     }
 }

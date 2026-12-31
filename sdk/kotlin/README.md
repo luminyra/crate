@@ -1,16 +1,16 @@
-# Crate for Kotlin and Android
+# Crate for Kotlin, Android and iOS
 
 Upload, list, download and delete the current user’s files.
 
 ## Local integration
 
-This standalone Kotlin/JVM library uses JDK 17 and Kotlin 2.5.0. Add the build in `settings.gradle.kts`, adjusting the path to your checkout.
+This Kotlin Multiplatform library runs on the JVM, Android 8 (API 26) or newer, and iOS on arm64 devices and simulators. It is built with JDK 17, Kotlin 2.5.0, Ktor 3.6.3 and Android Gradle Plugin 9.5.3, so the build needs the Android SDK, also for a JVM app. Add the build in `settings.gradle.kts`, adjusting the path to your checkout.
 
 ```kotlin
 includeBuild("../crate/sdk/kotlin") { name = "luminyra-crate" }
 ```
 
-In the application module's `build.gradle.kts`, use the local dependency with Maven Central enabled.
+Keep the name, which tells the SDKs of different services apart. In the module's `build.gradle.kts`, use the local dependency with Google's Maven repository and Maven Central enabled. In a multiplatform module it belongs to `commonMain`.
 
 ```kotlin
 dependencies {
@@ -18,7 +18,7 @@ dependencies {
 }
 ```
 
-For Android, OkHttp 5.5.1 requires compile SDK 37 or newer. We tested the following single-module setup with SDK 37.1. If your root project already selects Kotlin 2.5.0, keep that setting. Otherwise, the `apply false` declaration updates the Kotlin compiler used by Android Gradle Plugin 9.5.3 so it can read the SDK's metadata.
+An Android app needs compile SDK 37 or newer. If its root project already selects Kotlin 2.5.0, keep that setting. Otherwise, the `apply false` declaration updates the Kotlin compiler used by Android Gradle Plugin 9.5.3 so it can read the SDK's metadata.
 
 ```kotlin
 plugins {
@@ -28,7 +28,7 @@ plugins {
 
 android {
     compileSdk { version = release(37) { minorApiLevel = 1 } }
-    defaultConfig { minSdk = 24 }
+    defaultConfig { minSdk = 26 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -52,11 +52,11 @@ suspend fun example(endpoint: String, token: suspend () -> String?, bytes: ByteA
 Choose a purpose configured for your app. For large files, supply `size` and a suspending `read(offset, length)` callback to `upload`. Read exactly one part at a time. `onProgress` reports completed bytes.
 The helper requests missing addresses and retries an expired PUT once with a new address. A failed transfer triggers best-effort cleanup. A lost completion response requires checking file state before retrying. Uploads use a separate storage client. Keep that client free of authentication interceptors and never log signed URLs.
 
-Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures can throw `IOException`. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries. A request takes at most 30 seconds, plus the wait of a long poll, and file transfers any time. An `OkHttpClient` with a call timeout of its own keeps it.
+Coroutine cancellation cancels the underlying HTTP call. Catch `HttpError` for service failures and inspect `status`, `code` and `retryAfter`. Other network failures throw `kotlinx.io.IOException`, which is `java.io.IOException` on the JVM and Android. Avoid logging tokens, response details or request bodies. The SDK disables redirects and automatic connection retries. A request takes at most 30 seconds, plus the wait of a long poll, and file transfers any time. Requests go through OkHttp on the JVM and Android and through URLSession on iOS. You can pass a Ktor `HttpClient` of your own, without the `HttpCookies` and `HttpRedirect` plugins. If it has `HttpTimeout`, its limits apply instead.
 
 ## Contract
 
-The generated [CrateClient and models](src/main/kotlin/dev/luminyra/crate/CrateClient.kt) follow ProtoJSON. Pass 64-bit integers as decimal strings. An enumeration keeps a value that this version does not know, so give every `when` an `else` branch. Review user permissions before changing the [RPC list](../../sdk/contract/rpc.json). After editing that list or the [service definitions](../../api/proto/), regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
+The generated [CrateClient and models](src/commonMain/kotlin/dev/luminyra/crate/CrateClient.kt) follow ProtoJSON. Pass 64-bit integers as decimal strings. An enumeration keeps a value that this version does not know, so give every `when` an `else` branch. Review user permissions before changing the [RPC list](../../sdk/contract/rpc.json). After editing that list or the [service definitions](../../api/proto/), regenerate from the repository root. One [generator](../typescript/tool/generate.mjs) writes all three clients.
 
 ```sh
 cd sdk/typescript
@@ -76,10 +76,10 @@ val file = client.uploadResumable(
 ) { offset, length -> readExactly(offset, length) }
 ```
 
-Use an immutable input and a stable source identity such as a content hash. Scope the checkpoint to the server, app and account. Provide the exact same request and identity when resuming. Only run one transfer per checkpoint. Store the serializable `UploadCheckpoint` atomically in trusted app storage. It contains file metadata and a key, never signed addresses. Each successful PUT advances the checkpoint before reporting progress. A resume reports the already accepted byte count and fetches fresh addresses for remaining parts. Parts must fit a JVM byte array.
+Use an immutable input and a stable source identity such as a content hash. Scope the checkpoint to the server, app and account. Provide the exact same request and identity when resuming. Only run one transfer per checkpoint. Store the serializable `UploadCheckpoint` atomically in trusted app storage. It contains file metadata and a key, never signed addresses. Each successful PUT advances the checkpoint before reporting progress. A resume reports the already accepted byte count and fetches fresh addresses for remaining parts. Each part must fit a byte array.
 
 `uploadResumable` retains the pending upload on interruption, including cancellation. The server's completion window still applies. A null save clears the checkpoint after confirmed completion. If all bytes were accepted and completion is uncertain, first check the file state. Delete an abandoned pending upload explicitly with `deleteFile`.
 
 ## Tests
 
-From the Luminyra workspace root run `tug dev run -C crate/sdk/kotlin -- gradle test`. Tests use a simulated transport and require no credentials.
+From the Luminyra workspace root run `tug dev run -C crate/sdk/kotlin -- gradle test`. Tests use a simulated transport and local sockets, and require no credentials. On a Mac, `gradle iosSimulatorArm64Test` runs them on an iOS simulator, and `-Pios.simulator=<name>` on one that has already started.

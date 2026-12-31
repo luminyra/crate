@@ -1,37 +1,33 @@
 package dev.luminyra.crate
 
+import io.ktor.client.HttpClient
+import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-
-// Do not inherit the API client's interceptors or session for a different origin.
-private val storage by lazy { OkHttpClient().isolated(transfer = true) }
 
 /** Send a single part. The address grants access and must not be logged. */
-suspend fun putPart(part: PartAddress, bytes: ByteArray, storageClient: OkHttpClient? = null) {
+suspend fun putPart(part: PartAddress, bytes: ByteArray, storageClient: HttpClient? = null) {
     require(part.method == "PUT" && part.size?.toLongOrNull() == bytes.size.toLong())
     val target = endpoint(requireNotNull(part.url))
-    val request = Request.Builder().url(target).put(bytes.toRequestBody())
-    part.headers.orEmpty().forEach { (name, value) ->
+    val headers = part.headers.orEmpty()
+    for (name in headers.keys) {
         require(name.lowercase() !in setOf("authorization", "proxy-authorization", "cookie", "host")) {
             "Invalid storage header"
         }
-        request.header(name, value)
     }
-    val transport = storageClient?.isolated(transfer = true) ?: storage
-    transport.execute(request.build()) { response, _ ->
-        if (!response.isSuccessful) throw HttpError(response.code, "UPLOAD_FAILED", "Storage rejected part")
+    // Not the API client, whose plugins and session are not for a different origin.
+    val transport = (storageClient ?: defaultHttpClient()).transport()
+    transport.execute("PUT", target, headers, bytes, transfer = true) { response, _ ->
+        if (!response.status.isSuccess()) throw HttpError(response.status.value, "UPLOAD_FAILED", "Storage rejected part")
     }
 }
 
 /** Only one part is held in memory. The reader must return exactly length bytes. */
 suspend fun CrateClient.upload(
     input: CreateUploadRequest,
-    storageClient: OkHttpClient? = null,
+    storageClient: HttpClient? = null,
     onProgress: (sent: Long, total: Long) -> Unit = { _, _ -> },
     read: suspend (offset: Long, length: Int) -> ByteArray,
 ): File {
@@ -55,7 +51,7 @@ suspend fun CrateClient.upload(
 suspend fun CrateClient.upload(
     input: CreateUploadRequest,
     bytes: ByteArray,
-    storageClient: OkHttpClient? = null,
+    storageClient: HttpClient? = null,
     onProgress: (sent: Long, total: Long) -> Unit = { _, _ -> },
 ): File = upload(input.copy(size = bytes.size.toString()), storageClient, onProgress) { offset, length ->
     bytes.copyOfRange(offset.toInt(), offset.toInt() + length)
@@ -89,7 +85,7 @@ suspend fun CrateClient.uploadResumable(
     scope: String,
     sourceId: String,
     checkpoint: UploadCheckpoint? = null,
-    storageClient: OkHttpClient? = null,
+    storageClient: HttpClient? = null,
     save: suspend (UploadCheckpoint?) -> Unit,
     onProgress: (sent: Long, total: Long) -> Unit = { _, _ -> },
     read: suspend (offset: Long, length: Int) -> ByteArray,
@@ -120,7 +116,7 @@ suspend fun CrateClient.uploadResumable(
 private suspend fun CrateClient.sendParts(
     start: UploadCheckpoint,
     addresses: List<PartAddress>,
-    storageClient: OkHttpClient?,
+    storageClient: HttpClient?,
     persist: suspend (UploadCheckpoint) -> Unit,
     onProgress: (Long, Long) -> Unit,
     read: suspend (Long, Int) -> ByteArray,
